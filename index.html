@@ -8,58 +8,63 @@
   <title>mechanical war.io - office warfare</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <!-- Bump this release key for CSS, the entry point, and all local imports together. -->
-  <link rel="stylesheet" href="styles.css?v=20260930-fidelity1">
+  <link rel="stylesheet" href="styles.css?v=20261213-studio1">
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./src/audio.js": "./src/audio.js?v=20260930-fidelity1",
-        "./src/characters.js": "./src/characters.js?v=20260930-fidelity1",
-        "./src/config.js": "./src/config.js?v=20260930-fidelity1",
-        "./src/fx.js": "./src/fx.js?v=20260930-fidelity1",
-        "./src/game.js": "./src/game.js?v=20260930-fidelity1",
-        "./src/graphics.js": "./src/graphics.js?v=20260930-fidelity1",
-        "./src/geometry.js": "./src/geometry.js?v=20260930-fidelity1",
-        "./src/host.js": "./src/host.js?v=20260930-fidelity1",
-        "./src/hud.js": "./src/hud.js?v=20260930-fidelity1",
-        "./src/main.js": "./src/main.js?v=20260930-fidelity1",
-        "./src/menu.js": "./src/menu.js?v=20260930-fidelity1",
-        "./src/net.js": "./src/net.js?v=20260930-fidelity1",
-        "./src/props.js": "./src/props.js?v=20260930-fidelity1",
-        "./src/supplies.js": "./src/supplies.js?v=20260930-fidelity1",
-        "./src/survival.js": "./src/survival.js?v=20260930-fidelity1",
-        "./src/textures.js": "./src/textures.js?v=20260930-fidelity1",
-        "./src/touch.js": "./src/touch.js?v=20260930-fidelity1",
-        "./src/weapons.js": "./src/weapons.js?v=20260930-fidelity1",
-        "./src/world.js": "./src/world.js?v=20260930-fidelity1"
+        "./src/audio.js": "./src/audio.js?v=20261213-studio1",
+        "./src/characters.js": "./src/characters.js?v=20261213-studio1",
+        "./src/config.js": "./src/config.js?v=20261213-studio1",
+        "./src/fx.js": "./src/fx.js?v=20261213-studio1",
+        "./src/game.js": "./src/game.js?v=20261213-studio1",
+        "./src/graphics.js": "./src/graphics.js?v=20261213-studio1",
+        "./src/geometry.js": "./src/geometry.js?v=20261213-studio1",
+        "./src/gloves.js": "./src/gloves.js?v=20261213-studio1",
+        "./src/heads.js": "./src/heads.js?v=20261213-studio1",
+        "./src/host.js": "./src/host.js?v=20261213-studio1",
+        "./src/hud.js": "./src/hud.js?v=20261213-studio1",
+        "./src/main.js": "./src/main.js?v=20261213-studio1",
+        "./src/menu.js": "./src/menu.js?v=20261213-studio1",
+        "./src/net.js": "./src/net.js?v=20261213-studio1",
+        "./src/props.js": "./src/props.js?v=20261213-studio1",
+        "./src/supplies.js": "./src/supplies.js?v=20261213-studio1",
+        "./src/survival.js": "./src/survival.js?v=20261213-studio1",
+        "./src/textures.js": "./src/textures.js?v=20261213-studio1",
+        "./src/touch.js": "./src/touch.js?v=20261213-studio1",
+        "./src/weapons.js": "./src/weapons.js?v=20261213-studio1",
+        "./src/world.js": "./src/world.js?v=20261213-studio1"
       }
     }
   </script>
 </head>
 <body>
   <div id="menu">
-    <canvas id="preview" aria-label="Character preview"></canvas>
     <div class="menu-grain"></div>
 
     <header class="topbar">
       <div class="logo">
-        <div class="logo-mark">MW</div>
+        <svg class="logo-mark" viewBox="0 0 64 42" fill="currentColor" aria-hidden="true">
+          <path d="M0 34 9 5h8l3 13L31 5h9l-9 29h-9l5-15-10 11-3-11-5 15Z"/>
+          <path d="m34 34 9-29h8l-4 14L56 5h8L46 34Z"/>
+        </svg>
         <div>
           <h1 class="title">mechanical war<span>.io</span></h1>
           <p class="tagline">Tactical office warfare</p>
         </div>
       </div>
       <div class="top-actions">
-        <span class="pill"><i class="dot-live"></i>1 room &middot; The Office</span>
-        <button id="openSettings" class="icon-btn" title="Settings" aria-label="Settings">&#9881;</button>
+        <span class="pill"><i class="dot-live"></i>The Office &nbsp;/&nbsp; Team Deathmatch</span>
+        <button class="keymap" popovertarget="keys">Controls</button>
+        <button id="openSettings" class="icon-btn" title="Settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 7h5m4 0h11M2 17h11m4 0h5"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button>
       </div>
     </header>
 
     <main class="menu-main">
       <section class="panel-left">
         <div class="step">
-          <div class="step-label"><b>01</b> Callsign</div>
+          <label class="step-label" for="name"><b>01</b> Callsign</label>
           <input id="name" maxlength="18" placeholder="Your name" autocomplete="off" spellcheck="false">
         </div>
 
@@ -89,17 +94,27 @@
         </div>
       </section>
 
-      <section class="panel-right">
+      <section class="panel-right" aria-label="Operative preview">
+        <canvas id="preview" tabindex="0" aria-label="Rotate character with drag or arrow keys. Home resets the view."></canvas>
+        <div class="rotate-hint" aria-hidden="true">
+          <svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 13c5-.4 8-2.3 8-5 0-3-4-5-10-5S2 5 2 8c0 2.3 3 4.5 8 5m-3-3 3 3-4 2"/></svg>
+          Drag to rotate
+        </div>
         <div class="char-info">
           <div id="charTeam" class="char-team">Pick a department</div>
           <h2 id="charName">The Manager</h2>
           <p id="charTag" class="char-tag"></p>
           <blockquote id="charLine"></blockquote>
         </div>
+        <div class="weapon-preview">
+          <button id="prevWeapon" aria-label="Preview previous weapon">&#8249;</button>
+          <div><small>Preview</small><strong id="previewName" aria-live="polite"></strong></div>
+          <button id="nextWeapon" aria-label="Preview next weapon">&#8250;</button>
+        </div>
       </section>
     </main>
 
-    <footer class="controls">
+    <footer class="controls" id="keys" popover>
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> move</span>
       <span><kbd>Space</kbd> jump</span>
       <span><kbd>Ctrl</kbd> crouch (crouch mid-air to jump onto desks)</span>
@@ -265,6 +280,6 @@
     })();
   </script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script type="module" src="src/main.js?v=20260930-fidelity1"></script>
+  <script type="module" src="src/main.js?v=20261213-studio1"></script>
 </body>
 </html>

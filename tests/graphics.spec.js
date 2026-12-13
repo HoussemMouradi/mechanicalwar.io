@@ -154,6 +154,9 @@ test('matched-camera high-quality review screenshots', async ({ browser }, testI
   // CI attaches an exact base-commit comparison, with the same camera and GPU.
   const base = process.env.GRAPHICS_BASE_REF;
   if (base && /^[a-f0-9]{40}$/.test(base)) {
+    // CI launches a second game and repeats the full render and capture pass.
+    // Give it the same time allowance as the first build on software GPUs.
+    test.setTimeout(testInfo.timeout + 120000);
     const baseline = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     await baseline.route('http://127.0.0.1:4173/**', route => {
       const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';

@@ -9,6 +9,15 @@ A Counter-Strike-style multiplayer office shooter that runs directly in the brow
 
 **RH** (Ressources Humaines) is listed too. It is not a playable department. Try it anyway.
 
+### Operative preview
+
+![The Office character selector with the new IT Guy model](docs/operative-preview.jpg)
+
+Drag the operative to turn them, or focus the preview and use the arrow keys.
+**Home** resets the view. Use the arrows next to **Preview** to browse all ten
+weapon models. Preview choices stay in the menu. Everyone still starts with
+the pistol and knife.
+
 ### Operatives
 
 | Operative | Look |
@@ -67,11 +76,31 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-Graphics use original procedural assets: worn carpet and wall surfaces, separate height/roughness maps, beveled desk tops, window blinds, recessed fluorescent fixtures, office service details, baked contact shadows, softer bloom and more detailed weapon models. Low quality retains the material/detail improvements; higher presets add dynamic shadows and postprocessing. This is a browser-friendly step toward a grounded Source-era office aesthetic.
-
 The new gameplay protocol uses the v5 room so old clients cannot accidentally join an incompatible match. Host migration starts a fresh survival state; armor, consumables, boost and active grenades do not transfer to the newly elected host.
 
-## Visual fidelity update
+## Character and office graphics
+
+![In-game office, AUTO and DJB operatives and first-person gloves](docs/office-match.jpg)
+
+*High preset, staged in offline practice with three character rigs for comparison.*
+
+The six operatives have sculpted faces, painted features, individual hair and
+accessories, woven uniforms, team patches, gloves and boots. Rigs share geometry
+but keep independent joints and held objects. The head pivot remains at its
+original height for hit testing. Faces have fixed expressions.
+
+All ten weapon models use original surface finishes, contour details and markings.
+First-person hands use separate poses and the selected sleeve colour. Medium
+and higher presets render a separate shadow map for the hands and held model.
+The office adds daylight through the blinds, team wayfinding, new desk equipment,
+engineering displays and a redesigned garage car. Repeated furniture uses
+instanced rendering, with independent positions for thrown and carried items.
+
+The lobby uses two local images rendered from these assets. `assets/office.jpg`
+shows the map and `assets/portraits.webp` contains the six neutral portraits in
+character order, three across and two down. The large model is rendered live.
+
+## Rendering settings
 
 The office now uses physical surface detail instead of deriving relief from paint color:
 carpet fibers and seams, wood pores, concrete aggregate and joints, recessed ceramic
@@ -109,7 +138,9 @@ No build step: plain ES modules, three.js 0.160 via an import map and PeerJS 1.5
 - `src/host.js` is the host-authoritative match state: validation, damage, pickups, prop physics, scoring and snapshots.
 - `src/net.js` manages the single fixed room: host-or-join, retries, offline fallback and host-loss signalling.
 - `src/world.js` builds the office map (desks, colliders you can stand on, lighting, radar data). It uses `src/textures.js` for procedural canvas textures and materials, and `src/geometry.js` for static batching helpers.
-- `src/weapons.js`, `src/characters.js` and `src/props.js` build the weapon models and first-person arms, the character rigs (IK arms) and the throwable props with their physics.
+- `src/weapons.js` and `src/gloves.js` build weapons and first-person arms.
+- `src/characters.js` and `src/heads.js` build the character rigs, clothing and faces.
+- `src/props.js` builds and instances the throwable props and simulates their motion.
 - `src/graphics.js` owns the office reflection stage, quality-scaled AO and render pixel budgets.
 - `src/fx.js` and `src/audio.js` provide the effects and procedural WebAudio sound.
 - `src/survival.js` defines supply balance, spawn locations, grenade physics and cover intersection. `src/supplies.js` builds loot models and bounded tactical smoke.

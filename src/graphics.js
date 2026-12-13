@@ -23,10 +23,22 @@ export function createOfficeEnvironment(renderer) {
     mesh.position.set(x, y, z); mesh.scale.set(w, h, d);
     stage.add(mesh);
   }
-  box(0xc5c5b8, 0.9, 0, 0, 0, 28, 8, 22);
-  box(0x9b9988, 0.75, 0, -3.9, 0, 28, 0.1, 22);
-  for (const z of [-10.9, 10.9]) box(0xb6d9ed, 1.25, 0, 0.7, z, 25, 2.3, 0.05);
-  for (const x of [-8, 0, 8]) for (const z of [-6, 0, 6]) box(0xfff0cf, 3.2, x, 3.85, z, 3, 0.05, 0.7);
+  // Negative fill under the desk line, with a bright clerestory. Separate
+  // panes and the dark frame between them give curved surfaces a clear edge.
+  box(0xb7bbc2, 0.63, 0, 0, 0, 28, 8, 22);
+  box(0x8e8375, 0.52, 0, -3.9, 0, 28, 0.1, 22);
+  for (const z of [-10.9, 10.9]) {
+    box(0x334052, 0.74, 0, 0.45, z, 27, 5.5, 0.04);
+    for (let x = -12; x <= 12; x += 3) {
+      box(0xb3dafa, z < 0 ? 3.9 : 1.65, x, 1.2, z * 0.99, 2.72, 2.4, 0.05);
+      box(0xe9f6ff, 4.6, x, 2.71, z * 0.99, 2.72, 0.38, 0.05);
+    }
+  }
+  for (const x of [-8, 0, 8]) for (const z of [-6, 0, 6]) {
+    box(0xffefd8, 4.5, x, 3.85, z, 3.6, 0.05, 0.48);
+  }
+  box(0xffd49b, 2.7, 13.7, 1.1, -3, 0.12, 2.6, 4);
+  box(0xaacded, 1.6, -13.7, 1.4, 0, 0.12, 3, 9);
   const generator = new THREE.PMREMGenerator(renderer);
   try {
     return generator.fromScene(stage, 0.035, 0.1, 80);

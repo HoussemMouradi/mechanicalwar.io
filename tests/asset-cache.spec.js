@@ -26,7 +26,7 @@ for (const prefix of ['/', '/mechanicalwar.io/']) {
         const relative = pathname.slice(prefix.length) || 'index.html';
         return route.fulfill({
           path: path.join(root, relative),
-          contentType: relative.endsWith('.js') ? 'text/javascript' : relative.endsWith('.css') ? 'text/css' : 'text/html',
+          contentType: { '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(relative)] || 'text/html',
         });
       });
     }
@@ -42,6 +42,18 @@ for (const prefix of ['/', '/mechanicalwar.io/']) {
       expect(url.pathname.startsWith(prefix)).toBe(true);
       expect(url.searchParams.get('v'), url.href).toBe(release);
     }
+    // The selection sheet and background must also resolve on GitHub Pages.
+    const baked = await page.evaluate(async () => {
+      const urls = [getComputedStyle(document.querySelector('.portrait'), '::before'),
+        getComputedStyle(document.querySelector('#menu'), '::before')];
+      return Promise.all(urls.map(async style => {
+        const image = new Image();
+        image.src = style.backgroundImage.match(/url\("(.+?)"\)/)[1];
+        await image.decode();
+        return new URL(image.src).pathname;
+      }));
+    });
+    expect(baked).toEqual([prefix + 'assets/portraits.webp', prefix + 'assets/office.jpg']);
     expect(errors).toEqual([]);
   });
 }
@@ -75,3 +87,91 @@ for (const staleStyle of [false, true]) {
     }
   });
 }
+
+test('the 3D preview cycles all models independently of team, loadout and match rigs', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.mw?.menu);
+  const state = await page.evaluate(async () => {
+    const { CHARACTERS, WEAPONS, DEFAULT_LOADOUT } = await import('/src/config.js');
+    const { CharacterRig } = await import('/src/characters.js');
+    const { buildViewmodel } = await import('/src/weapons.js');
+    const { menu } = window.mw;
+    const profile = JSON.stringify(menu.profile), loadout = JSON.stringify(DEFAULT_LOADOUT);
+    const types = Object.keys(WEAPONS), start = menu.previewType, visited = new Set();
+    const checked = new Set();
+    function check(root) {
+      root.updateMatrixWorld(true);
+      root.traverse(object => {
+        if (!object.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid transform');
+        if (!object.isMesh || checked.has(object.geometry)) return;
+        checked.add(object.geometry);
+        for (const attr of Object.values(object.geometry.attributes)) {
+          if (!attr.array.every(Number.isFinite)) throw Error('Invalid mesh attribute');
+        }
+      });
+    }
+    for (const c of CHARACTERS) {
+      const a = new CharacterRig(c.id, 1), b = new CharacterRig(c.id, 1);
+      if (a.head === b.head || a.armL.upper === b.armL.upper) throw Error('Shared joints');
+      if (c.id === 'vape' && !a.vapeOrigin) throw Error('Missing effect anchor');
+      const neutral = b.head.getWorldPosition(b.head.position.clone()).y;
+      if (Math.abs(neutral - 1.76) > 1e-6) throw Error('Head pivot changed');
+      a.update(0.02, { speed: 1, pitch: 0.3, crouch: true, alive: true, onGround: true });
+      check(a.root);
+    }
+    for (let i = 0; i < types.length; i++) {
+      document.getElementById('nextWeapon').click();
+      const type = menu.previewType;
+      if (menu.rig.weaponType !== type || !menu.rig.muzzle) throw Error('Invalid preview ' + type);
+      visited.add(type);
+      const item = buildViewmodel(type, CHARACTERS[0].sleeve);
+      if (item.userData.weapon.userData.parts.muzzle === menu.rig.muzzle) throw Error('Shared effect anchor');
+      check(menu.rig.root);
+      check(item);
+    }
+    return {
+      count: visited.size, wraps: menu.previewType === start,
+      unchanged: profile === JSON.stringify(menu.profile) && loadout === JSON.stringify(DEFAULT_LOADOUT) && !window.mw.game,
+    };
+  });
+  expect(state).toEqual({ count: 10, wraps: true, unchanged: true });
+  await page.locator('#preview').press('ArrowRight');
+  expect(await page.evaluate(() => window.mw.menu.turn)).toBeGreaterThan(0);
+  await page.locator('#preview').press('Home');
+  expect(await page.evaluate(() => window.mw.menu.turn)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('instanced furniture follows independent visibility and movement across rebuilds', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.mw?.menu);
+  const result = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { buildPropMesh, PropInstances } = await import('/src/props.js');
+    const camera = new THREE.PerspectiveCamera(80, 1, 0.05, 50);
+    const batch = new PropInstances(), matrix = new THREE.Matrix4();
+    const a = buildPropMesh('chair', 1), b = buildPropMesh('chair', 1);
+    a.position.set(-1, 0, -6);
+    b.position.set(1, 0, -6);
+    batch.rebuild([{ mesh: a }, { mesh: b }]);
+    const read = () => {
+      batch.update(camera, false);
+      return batch.children[0].count;
+    };
+    const initial = read(), groups = batch.batches.length;
+    a.visible = false;
+    b.position.x = 2;
+    const held = read();
+    batch.children[0].getMatrixAt(0, matrix);
+    b.position.z = 8;
+    const culled = read();
+    a.visible = true;
+    batch.rebuild([{ mesh: a }]);
+    const rebuilt = read();
+    batch.reset();
+    return { initial, groups, held, x: matrix.elements[12], culled, rebuilt, cleared: batch.children.length };
+  });
+  expect(result).toEqual({ initial: 2, groups: 1, held: 1, x: 2, culled: 0, rebuilt: 1, cleared: 0 });
+});

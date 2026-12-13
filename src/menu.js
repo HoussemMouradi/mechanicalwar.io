@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CHARACTERS, TEAMS, FAKE_TEAM, charById } from './config.js';
+import { CHARACTERS, TEAMS, FAKE_TEAM, WEAPONS, charById } from './config.js';
 import { CharacterRig } from './characters.js';
 import { audio } from './audio.js';
 
@@ -23,104 +23,91 @@ export class Menu {
 
   initPreview() {
     const canvas = $('preview');
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.78;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(this.renderer), 0.04).texture;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const studio = new RoomEnvironment(renderer);
+    this.environment = pmrem.fromScene(studio, 0.035);
+    this.scene.environment = this.environment.texture;
+    studio.dispose();
+    pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
-    this.camera.position.set(0, 1.25, 5.6);
-    this.camera.lookAt(0, 0.95, 0);
-
-    const floor = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.2, 0.1, 64), new THREE.MeshStandardMaterial({ color: 0x151a22, roughness: 0.35, metalness: 0.7 }));
-    floor.position.y = -0.05;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-    this.ringMat = new THREE.MeshBasicMaterial({ color: 0xf5c542 });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.012, 8, 96), this.ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.002;
-    this.scene.add(ring);
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(8, 48), new THREE.ShadowMaterial({ opacity: 0.35 }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.1;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a1410, 0.6));
-    const key = new THREE.SpotLight(0xfff1dc, 34, 20, 0.5, 0.6, 1.4);
-    key.position.set(2.5, 5, 4);
+    this.camera = new THREE.PerspectiveCamera(26, 1, 0.1, 10);
+    this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.51));
+    const key = new THREE.DirectionalLight(0xffedcf, 1.84);
+    key.position.set(2.3, 4.4, 2.1);
+    key.target.position.set(0, 1.25, 0);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
-    key.shadow.bias = -0.0005;
-    this.scene.add(key);
-    this.rim = new THREE.SpotLight(0xf5c542, 70, 20, 0.6, 0.7, 1.3);
-    this.rim.position.set(-2.5, 3.5, -3.5);
-    this.scene.add(this.rim);
-    this.rim2 = new THREE.PointLight(0xf5c542, 6, 6, 2);
-    this.rim2.position.set(1.8, 0.6, -1.5);
-    this.scene.add(this.rim2);
+    Object.assign(key.shadow.camera, { left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: 1, far: 8 });
+    key.shadow.bias = -0.0002;
+    key.shadow.normalBias = 0.003;
+    this.scene.add(key, key.target);
+    this.rim = new THREE.DirectionalLight(0xffbb65, 4.8);
+    this.rim.position.set(-2.5, 1.2, -2.2);
+    const edge = new THREE.DirectionalLight(0xc2e1ff, 3.1);
+    edge.position.set(2.4, 2.8, -3.5);
+    this.scene.add(this.rim, edge);
 
     this.turn = 0;
-    this.spin = 0;
+    this.previewType = 'ak47';
+    this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize = () => {
-      const w = innerWidth, h = innerHeight;
-      this.renderer.setSize(w, h, false);
+      const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
+      const ratio = Math.min(devicePixelRatio, 1.75, Math.sqrt(2400000 / (w * h)));
+      renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
-      if (w > 900) this.camera.setViewOffset(w, h, -w * 0.2, 0, w, h);
-      else this.camera.clearViewOffset();
+      this.camera.position.set(0, 1.51, Math.max(2.82, 3.03 / this.camera.aspect));
+      this.camera.lookAt(0.055, 1.34, 0);
       this.camera.updateProjectionMatrix();
     };
     this.resize();
-    addEventListener('resize', this.resize);
+    this.observer = new ResizeObserver(this.resize);
+    this.observer.observe(canvas);
   }
 
-  // Renders a head-and-shoulders portrait of every character for the selection cards.
-  renderThumbnails() {
-    const team = this.profile.team || 1;
-    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-    r.setSize(220, 220);
-    r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    const scene = new THREE.Scene();
-    scene.environment = this.scene.environment;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x222222, 1.2));
-    const d = new THREE.DirectionalLight(0xffffff, 2.2);
-    d.position.set(1, 2, 3);
-    scene.add(d);
-    const cam = new THREE.PerspectiveCamera(26, 1, 0.1, 20);
-    cam.position.set(0.35, 1.62, 1.75);
-    cam.lookAt(0, 1.5, 0);
-    for (const c of CHARACTERS) {
-      const rig = new CharacterRig(c.id, team);
-      rig.setWeapon(null);
-      rig.update(0, { speed: 0, crouch: false, pitch: 0, alive: true, onGround: true });
-      rig.root.rotation.y = Math.PI + 0.35;
-      scene.add(rig.root);
-      r.render(scene, cam);
-      const img = document.querySelector(`.char-card[data-char="${c.id}"] img`);
-      if (img) img.src = r.domElement.toDataURL('image/png');
-      scene.remove(rig.root);
-    }
-    r.dispose();
-    r.forceContextLoss?.();
-  }
-
+  // Cards share one six-portrait sheet baked from the neutral outfits.
+  // Only the current selection needs a live rig and GPU resources.
   renderChars() {
-    $('chars').innerHTML = CHARACTERS.map(c => `
-      <button class="char-card" data-char="${c.id}">
-        <img alt="${c.name}">
+    $('chars').innerHTML = CHARACTERS.map((c, i) => `
+      <button class="char-card" data-char="${c.id}" title="${c.tag}">
+        <span class="portrait" style="--col:${(i % 3) * 50}%; --row:${Math.floor(i / 3) * 100}%"></span>
         <span class="cc-name">${c.name}</span>
-        <span class="cc-tag">${c.tag}</span>
       </button>`).join('');
   }
 
   bind() {
+    // Rotation and weapon choice are local to this preview. No profile or
+    // inventory writes, even when a player enters immediately after changing it.
+    const canvas = $('preview');
+    let lastX;
+    canvas.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      lastX = e.clientX;
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!canvas.hasPointerCapture(e.pointerId)) return;
+      this.turn += (e.clientX - lastX) * 2 * Math.PI / canvas.clientWidth;
+      lastX = e.clientX;
+    });
+    canvas.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') this.turn += e.key === 'ArrowLeft' ? -0.35 : 0.35;
+      if (e.key === 'Home') this.turn = 0;
+    });
+    const types = Object.keys(WEAPONS);
+    const cycle = delta => {
+      this.previewType = types[(types.indexOf(this.previewType) + delta + types.length) % types.length];
+      this.rig.setPreviewWeapon(this.previewType);
+      $('previewName').textContent = WEAPONS[this.previewType].name;
+    };
+    $('prevWeapon').addEventListener('click', () => cycle(-1));
+    $('nextWeapon').addEventListener('click', () => cycle(1));
     for (const card of document.querySelectorAll('.team-card')) {
       card.addEventListener('click', () => {
         audio.ensure();
@@ -163,18 +150,15 @@ export class Menu {
       $('charTeam').style.color = '';
       return;
     }
-    const changed = this.profile.team !== team;
     this.profile.team = team;
     for (const c of document.querySelectorAll('.team-card')) c.classList.toggle('selected', Number(c.dataset.team) === team);
     const t = TEAMS[team];
     $('charTeam').textContent = `${t.name} - ${t.full}`;
     $('charTeam').style.color = t.color;
-    this.ringMat.color.set(t.hex);
     this.rim.color.set(t.hex);
-    this.rim2.color.set(t.hex);
+    $('menu').style.setProperty('--team', t.color);
     if (!silent) this.msg('');
-    if (changed || !this.thumbsDone) { this.thumbsDone = true; this.renderThumbnails(); }
-    this.buildRig();
+    if (this.rig) this.buildRig();
   }
 
   selectChar(id, silent = false) {
@@ -184,15 +168,15 @@ export class Menu {
     $('charName').textContent = c.name;
     $('charTag').textContent = c.tag;
     $('charLine').textContent = `"${c.line}"`;
-    if (!silent) this.spin = 1;
+    if (!silent) this.turn = 0;
     this.buildRig();
-    if (!this.thumbsDone) { this.thumbsDone = true; this.renderThumbnails(); }
   }
 
   buildRig() {
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = new CharacterRig(this.profile.char, this.profile.team || 0);
-    this.rig.setWeapon('ak47');
+    this.rig.setPreviewWeapon(this.previewType);
+    $('previewName').textContent = WEAPONS[this.previewType].name;
     this.scene.add(this.rig.root);
   }
 
@@ -222,17 +206,20 @@ export class Menu {
     if (!this.running) return;
     requestAnimationFrame(this.loop);
     if (this.rig) {
-      this.spin = Math.max(0, this.spin - 0.02);
-      const ease = this.spin * this.spin * (3 - 2 * this.spin);
-      this.rig.root.rotation.y = Math.PI + 0.25 + Math.sin(t * 0.0005) * 0.45 + ease * Math.PI * 2;
-      this.rig.update(0.016, { speed: 0, crouch: false, pitch: Math.sin(t * 0.0007) * 0.05, alive: true, onGround: true });
+      const time = this.reduceMotion ? 0 : t;
+      this.rig.root.rotation.y = Math.PI + 0.58 + this.turn + Math.sin(time * 0.00048) * 0.095;
+      this.rig.head.rotation.y = -0.32;
+      this.rig.update(this.reduceMotion ? 0 : 0.016, {
+        speed: 0, crouch: false, pitch: Math.sin(time * 0.0007) * 0.04, alive: true, onGround: true,
+      });
     }
     this.renderer.render(this.scene, this.camera);
   }
 
   dispose() {
     this.running = false;
-    removeEventListener('resize', this.resize);
+    this.observer.disconnect();
+    this.environment.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
   }

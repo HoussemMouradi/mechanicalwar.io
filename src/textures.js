@@ -67,11 +67,11 @@ function noiseField(size, cellsX, cellsY, seed) {
 }
 
 const SURFACES = {
-  carpet: { size: 512, meters: 2, color: [102, 104, 98], roughness: 0.96, relief: 0.005, seed: 7 },
-  ceiling: { size: 256, meters: 1.2, color: [210, 208, 202], roughness: 0.94, relief: 0.003, seed: 11 },
-  drywall: { size: 512, meters: 2.5, color: [203, 200, 187], roughness: 0.86, relief: 0.001, seed: 9 },
+  carpet: { size: 512, meters: 2, color: [99, 109, 118], roughness: 0.96, relief: 0.005, seed: 7 },
+  ceiling: { size: 256, meters: 1.2, color: [209, 217, 222], roughness: 0.94, relief: 0.003, seed: 11 },
+  drywall: { size: 512, meters: 2.5, color: [216, 215, 206], roughness: 0.86, relief: 0.001, seed: 9 },
   paintBlue: { size: 256, meters: 2, color: [43, 64, 88], roughness: 0.76, relief: 0.0008, seed: 4 },
-  wood: { size: 512, meters: 1.6, color: [166, 120, 79], roughness: 0.48, relief: 0.0015, seed: 21 },
+  wood: { size: 512, meters: 1.6, color: [181, 139, 95], roughness: 0.48, relief: 0.0015, seed: 21 },
   concrete: { size: 512, meters: 4, color: [139, 141, 143], roughness: 0.86, relief: 0.006, seed: 31 },
   tiles: { size: 512, meters: 1.2, color: [224, 223, 215], roughness: 0.3, relief: 0.004, seed: 41 },
   fabric: { size: 256, meters: 0.8, color: [91, 101, 115], roughness: 0.95, relief: 0.0018, seed: 51 },
@@ -89,7 +89,7 @@ function makeSurface(kind) {
   const color = ctx.createImageData(size, size), height = heightCtx.createImageData(size, size);
   const rough = roughCtx.createImageData(size, size);
   const broad = noiseField(size, 8, 8, p.seed), fine = noiseField(size, 128, 128, p.seed + 1);
-  const brush = kind === 'metal' ? noiseField(size, 4, 128, p.seed + 2) : null;
+  const brush = kind === 'metal' || kind === 'wood' ? noiseField(size, 4, 128, p.seed + 2) : null;
   const r = rand(p.seed + 3);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const index = y * size + x, i = index * 4, u = x / size, v = y / size;
@@ -102,7 +102,9 @@ function makeSurface(kind) {
       const rib = Math.cos(across * tau / 4), loop = Math.sin(along * tau / 8 + rib * 0.7);
       const edge = Math.min(x % tileSize, tileSize - x % tileSize, y % tileSize, tileSize - y % tileSize);
       const seam = 1 - THREE.MathUtils.smoothstep(edge, 0, 1.5);
-      shade = cloud * 8 + grain * 7 + speckle * 12 + rib * 2 + quarterTurn * 2 - seam * 9;
+      const yarn = Math.sin(across * 0.53 + Math.cos(across * 0.13)) * 4 + Math.sin(across * 1.77) * 3;
+      shade = cloud * 10 + grain * 12 + speckle * 21 + rib * 3 + yarn + quarterTurn * 9 - seam * 20;
+      if (across % 128 < 5 || across % 128 === 10) shade -= 16;
       h = 0.56 + rib * 0.08 + loop * 0.04 + grain * 0.08 + speckle * 0.08 - seam * 0.2;
       roughness += cloud * 0.03 + grain * 0.02;
     } else if (kind === 'wood') {
@@ -110,7 +112,7 @@ function makeSurface(kind) {
       const growth = Math.sin(warp * tau * 42 + cloud * 2.4);
       const pore = Math.pow(Math.max(0, Math.sin(warp * tau * 86 + cloud * 3)), 12);
       const worn = Math.max(0, cloud + 0.1);
-      shade = growth * 5 - pore * 10 + cloud * 18 + speckle * 3;
+      shade = growth * 4 - pore * 12 + cloud * 13 + speckle * 5 + (brush[index] - 0.5) * 29;
       h = 0.58 - pore * 0.18 + grain * 0.04 + speckle * 0.025;
       roughness += pore * 0.045 + worn * 0.14 + grain * 0.025 - 0.025;
     } else if (kind === 'concrete') {
@@ -148,7 +150,7 @@ function makeSurface(kind) {
       const panel = size / 2, edge = Math.min(x % panel, panel - x % panel, y % panel, panel - y % panel);
       const rail = 1 - THREE.MathUtils.smoothstep(edge, 2, 3.5);
       const pore = Math.max(0, -grain - 0.1) * 1.8;
-      shade = cloud * 5 + speckle * 5 - pore * 28 - rail * 20;
+      shade = cloud * 5 + speckle * 5 - pore * 36 - rail * 33 + (edge < 1 ? 19 : 0);
       h = 0.5 - pore * 0.25 + rail * 0.3 + speckle * 0.02;
       roughness -= rail * 0.14;
     } else {
@@ -217,11 +219,14 @@ export const TEX = {
 
   sign: (label, number) => cached('sign:' + label, () => {
     const [c, x] = makeCanvas(512, 128);
-    x.fillStyle = '#253339'; x.fillRect(0, 0, 512, 128);
-    x.fillStyle = '#bdaf85'; x.fillRect(0, 0, 9, 128);
-    x.fillStyle = '#9aa69e'; x.font = '16px Arial'; x.fillText('MECHANICAL WORKS  /  LEVEL 04', 28, 28);
-    x.fillStyle = '#eeeee2'; x.font = 'bold 34px Arial'; x.fillText(label, 27, 77);
-    x.fillStyle = '#bdaf85'; x.font = '18px Arial'; x.fillText(number, 29, 106);
+    x.fillStyle = '#142733'; x.fillRect(0, 0, 512, 128);
+    const west = number.startsWith('WEST') || ['01', '04'].includes(number.slice(-2));
+    x.fillStyle = west ? '#ed863b' : '#4b9dea'; x.fillRect(0, 0, 110, 128);
+    x.fillStyle = '#f5f8fc'; x.textAlign = 'center'; x.font = 'bold 62px Arial';
+    x.fillText(number.startsWith('04') ? number.slice(-2) : west ? 'W' : 'E', 55, 86);
+    x.textAlign = 'left'; x.fillStyle = '#aec4cb'; x.font = 'bold 18px Arial';
+    x.fillText('LEVEL   04     /     ' + (number.startsWith('04') ? 'ROOM   ' + number.slice(-2) : number), 137, 41);
+    x.fillStyle = '#f5f8fc'; x.font = 'bold 43px Arial'; x.fillText(label, 135, 97, 358);
     return toTexture(c, { repeat: false });
   }),
 
@@ -254,74 +259,175 @@ export const TEX = {
     return toTexture(c, { repeat: false });
   }),
 
+  // Bright atmospheric perspective behind the nearer, parallax-moving towers.
   city: () => cached('city', () => {
-    const [c, x] = makeCanvas(2048, 512);
+    const [c, x] = makeCanvas(2048, 512), r = rand(71);
     const sky = x.createLinearGradient(0, 0, 0, 512);
-    sky.addColorStop(0, '#6f9fcf'); sky.addColorStop(0.55, '#b9d3e6'); sky.addColorStop(1, '#e9d9bf');
+    sky.addColorStop(0, '#65aed9'); sky.addColorStop(0.31, '#d2edfa');
+    sky.addColorStop(0.39, '#fff1cf'); sky.addColorStop(1, '#8fafa9');
     x.fillStyle = sky; x.fillRect(0, 0, 2048, 512);
-    const r = rand(71);
+    // Stepped setbacks, rooftop equipment, sunlit edges and curtain walls.
     for (let layer = 0; layer < 3; layer++) {
-      const base = 512, shade = [150, 110, 70][layer];
-      let px = -20;
-      while (px < 2048) {
-        const w = 40 + r() * 120, h = (120 + r() * 260) * (0.55 + layer * 0.3);
-        x.fillStyle = `rgb(${shade - 20},${shade - 8},${shade + 10})`;
-        x.fillRect(px, base - h, w, h);
-        if (layer === 2) {
-          for (let wy = base - h + 8; wy < base - 10; wy += 12) for (let wx = px + 5; wx < px + w - 6; wx += 10) {
-            x.fillStyle = r() > 0.72 ? 'rgba(255,236,190,.55)' : 'rgba(30,50,70,.55)';
-            x.fillRect(wx, wy, 6, 7);
+      x.globalAlpha = [0.28, 0.47, 0.82][layer];
+      for (let px = -8; px < 2048;) {
+        const w = Math.floor(22 + r() * 64), top = Math.floor(170 + r() * 74 + layer * 32 - Math.pow(r(), 6) * 132);
+        const stripe = Math.round(4 + layer * 3), side = Math.floor(w * 0.23);
+        x.fillStyle = r() > 0.5 ? '#698599' : '#adc2c4';
+        x.fillRect(px, top, w, 512 - top);
+        x.fillRect(px + side, top - 6, w * 0.5, 7);
+        if (r() > 0.51) x.fillRect(px + side * 1.6, top - 16, 1, 18);
+        x.fillStyle = '#f5e0be'; x.fillRect(px, top, side, 512 - top);
+        for (let y = top + 7; y < 512; y += stripe) {
+          x.fillStyle = 'rgba(46,84,111,.52)';
+          x.fillRect(px, y, w, stripe * 0.62);
+          for (let j = px + 2; j < px + w - 5; j += 6) {
+            if (r() < 0.12) { x.fillStyle = '#dce9f2'; x.fillRect(j, y, 4, stripe * 0.53); }
           }
         }
-        px += w + r() * 14;
+        px += w + r() * 40;
       }
     }
-    const t = toTexture(c, { repeat: false }); return t;
+    x.globalAlpha = 1;
+    return toTexture(c, { repeat: false });
   }),
 
+  facade: () => cached('facade', () => {
+    const [c, x] = makeCanvas(512, 512), r = rand(880);
+    for (let y = 0; y < 512; y += 64) {
+      x.fillStyle = '#aec3d1'; x.fillRect(0, y, 512, 64);
+      x.fillStyle = '#435c72'; x.fillRect(0, y, 512, 6);
+      for (let i = 0; i < 512; i += 32) {
+        x.fillStyle = r() > 0.45 ? '#567992' : '#6186a2'; x.fillRect(i + 2, y + 7, 29, 43);
+        x.fillStyle = r() < 0.12 ? '#efdab8' : '#95afc0'; x.fillRect(i + 2, y + 7, 29, 38 * r() ** 2);
+        x.fillStyle = '#48657a'; x.fillRect(i, y, 2, 52);
+      }
+      x.fillStyle = '#d3e2ec'; x.fillRect(0, y + 51, 512, 4);
+    }
+    return toTexture(c);
+  }),
+
+  // UV1 spans the complete floor plan. Its irradiance stays registered across
+  // all the different albedo tilings and doesn't need extra per-pixel lights.
+  bounce: (ceiling, xs, zs, w, d) => cached('bounce:' + ceiling, () => {
+    const [c, x] = makeCanvas(1024, 768);
+    x.fillStyle = ceiling ? '#142134' : '#00030b'; x.fillRect(0, 0, c.width, c.height);
+    x.translate(c.width / 2, c.height / 2);
+    x.scale(c.width / w, c.height / d);
+    x.globalCompositeOperation = 'lighter';
+    function pool(px, pz, rx, rz, color) {
+      x.save(); x.translate(px, pz); x.scale(rx, rz);
+      const g = x.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, color); g.addColorStop(1, 'transparent');
+      x.fillStyle = g; x.fillRect(-1, -1, 2, 2); x.restore();
+    }
+    for (const px of xs) for (const pz of zs) {
+      if (ceiling) {
+        pool(px, pz, 3.5, 2.8, '#413e34');
+        pool(px, pz, 1.6, 1, '#a8a490');
+      } else pool(px, pz, 4.8, 4.3, px < 0 ? '#726354' : '#536277');
+    }
+    for (const side of [-1, 1]) {
+      pool(0, side * d / 2, w, 10, side > 0 ? '#ffc887' : '#7bc5ff');
+      if (ceiling) pool(0, side * 2.3, 51, 1.8, '#736c57');
+      for (const pz of [-17.25, 0, 17.25]) pool(side * 28, pz, 3.5, 4, side < 0 ? '#9e4b1b' : '#215fb1');
+    }
+    const t = toTexture(c, { srgb: false, repeat: false });
+    t.channel = 1;
+    return t;
+  }),
+
+  // Six fixed workstation displays. Keep the typography, graph traces and
+  // simulated software chrome in one mipmapped canvas per variant.
   screen: variant => cached('screen' + variant, () => {
-    const [c, x] = makeCanvas(256, 160);
+    const [c, x] = makeCanvas(512, 288);
     const r = rand(100 + variant);
-    const bg = ['#0f172a', '#ffffff', '#0b1020', '#10281b', '#1e1b2e', '#f8fafc'][variant % 6];
-    x.fillStyle = bg; x.fillRect(0, 0, 256, 160);
-    if (variant % 6 === 0) {
-      x.fillStyle = '#1e293b'; x.fillRect(0, 0, 40, 160);
-      for (let y = 12; y < 156; y += 9) {
-        let px = 48 + (r() * 3 | 0) * 10;
-        const n = 2 + r() * 4 | 0;
-        for (let k = 0; k < n; k++) {
-          const w = 10 + r() * 38;
-          x.fillStyle = ['#7dd3fc', '#f0abfc', '#86efac', '#fde68a', '#cbd5e1'][r() * 5 | 0];
-          x.fillRect(px, y, w, 4); px += w + 5;
+    const rect = (color, a, b, w, h) => { x.fillStyle = color; x.fillRect(a, b, w, h); };
+    const label = (text, a, b, color = '#c4d4df', size = 10) => {
+      x.fillStyle = color; x.font = size + 'px monospace'; x.fillText(text, a, b);
+    };
+    const shade = ['#4387a9', '#236758', '#42607c', '#245650', '#cc6a29', '#3477a6'][variant];
+    const title = ['solver.py', 'Bill of materials', 'Assembly 014', 'Diagnostics', 'AUTO   /   Test bench', 'DJB   /   Waveforms'][variant];
+    rect('#17202b', 0, 0, 512, 288);
+    rect(shade, 0, 0, 512, 19);
+    label(title, 10, 13, '#eef5fa', 11);
+    label('–   □   ×', 445, 13);
+
+    if (variant === 0 || variant === 3) {
+      const log = variant === 3;
+      rect('#0f171e', 0, 19, log ? 512 : 113, 255);
+      if (!log) {
+        ['PROJECT', ' + archive', ' - assembly', '   cover.step', '   mesh.inp', '   solver.py', '   view.py', ' + results'].forEach((s, i) =>
+          label(s, 9, 38 + i * 15, i === 5 ? '#65d0ec' : '#8da2b7'));
+      }
+      const code = ['import numpy as np', 'from assembly import mesh', '', 'def solve(K, f):',
+        '    return np.linalg.solve(K, f)', '', 'def run(model):', '    K = model.stiffness()',
+        '    for case in model.loads:', '        u = solve(K, case.force)', '        case.export(u)',
+        '    return model', '', 'if __name__ == "__main__":', '    run(mesh.read("mesh.inp"))'];
+      for (let i = 0; i < 18; i++) {
+        const y = 35 + i * 13.4;
+        if (log) {
+          label('14:20:' + (i + 11) + '.0' + i, 9, y, '#699495');
+          label(i % 6 ? 'INFO' : 'SYNC', 115, y, '#65d6b5');
+          label('node ' + (104 + i) + '    latency ' + (r() * 3).toFixed(3) + ' ms    channel ' + (i % 4), 171, y);
+          label('PASS', 465, y, '#8ed88d');
+        } else {
+          label(i + 1, 121, y, '#768395');
+          label(code[i] || '', 146, y, ['#83bedc', '#f1c58a', '#bfc9e2', '#b096e0'][i % 4], 12);
         }
       }
-    } else if (variant % 6 === 1) {
-      x.fillStyle = '#217346'; x.fillRect(0, 0, 256, 14);
-      x.strokeStyle = '#d4d4d4';
-      for (let px = 0; px < 256; px += 32) { x.beginPath(); x.moveTo(px, 14); x.lineTo(px, 160); x.stroke(); }
-      for (let y = 14; y < 160; y += 9) { x.beginPath(); x.moveTo(0, y); x.lineTo(256, y); x.stroke(); }
-      x.fillStyle = '#374151';
-      for (let y = 18; y < 156; y += 9) for (let px = 4; px < 250; px += 32) if (r() > 0.25) x.fillRect(px, y, 8 + r() * 18, 3);
-    } else if (variant % 6 === 2) {
-      x.fillStyle = '#38bdf8';
-      for (let i = 0; i < 12; i++) { const h = 20 + r() * 90; x.fillRect(20 + i * 18, 140 - h, 12, h); }
-      x.strokeStyle = '#f59e0b'; x.lineWidth = 3; x.beginPath();
-      for (let i = 0; i < 12; i++) x.lineTo(26 + i * 18, 60 + Math.sin(i) * 20 + r() * 20);
-      x.stroke();
-    } else if (variant % 6 === 3) {
-      x.fillStyle = '#22c55e'; x.font = 'bold 13px monospace';
-      for (let y = 16; y < 160; y += 14) x.fillText('> ' + Math.floor(r() * 1e8).toString(16) + ' OK', 8, y);
-    } else if (variant % 6 === 4) {
-      x.fillStyle = '#ff7a1a'; x.font = 'bold 44px Arial'; x.textAlign = 'center'; x.fillText('AUTO', 128, 92);
-      x.fillStyle = '#94a3b8'; x.font = '12px Arial'; x.fillText('Q4 production targets', 128, 118);
+    } else if (variant === 1) {
+      rect('#c9d1d0', 0, 19, 512, 256);
+      const fields = ['Part', 'Revision', 'Qty', 'Mass', 'Stock', 'Tool', 'Line', 'Stage'];
+      for (let i = 0; i < 15; i++) {
+        for (let j = 0; j < fields.length; j++) {
+          const a = 64 * j, b = 26 + i * 16;
+          rect(i ? i % 2 ? '#ccdcd7' : '#dee3e1' : '#447d71', a, b, 63, 15);
+          label(i ? Math.floor(100 + r() * 8000) : fields[j], a + 5, b + 11, i ? '#394f51' : '#f5ffff');
+        }
+      }
+    } else if (variant === 2) {
+      // A shaded isometric flange and a feature tree for the design team.
+      rect('#72899b', 109, 19, 403, 255);
+      ['MODEL', ' + Datum', ' - Housing', '   Sketch 1', '   Revolve', '   Pocket', '   Pattern', '   Fillet', ' + Views'].forEach((s, i) =>
+        label(s, 9, 38 + i * 17, i === 6 ? '#ffbe68' : '#b2c4d3'));
+      x.save(); x.translate(312, 136); x.rotate(-0.27);
+      const disc = (a, b, radius, color) => {
+        x.beginPath(); x.ellipse(a, b, radius, radius * 0.62, 0, 0, Math.PI * 2);
+        x.fillStyle = color; x.fill(); x.strokeStyle = '#38495b'; x.stroke();
+      };
+      const steel = x.createLinearGradient(-120, 0, 120, 0);
+      ['#515765', '#bdcbd2', '#e4edf0', '#637686', '#9ba9af'].forEach((s, i) => steel.addColorStop(i / 4, s));
+      disc(0, 27, 128, steel);
+      rect(steel, -128, 0, 256, 27);
+      disc(0, 0, 128, '#c1cdd1');
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        disc(Math.cos(a) * 104, Math.sin(a) * 64, 9, '#4d5c6a');
+      }
+      disc(0, 0, 74, steel); rect(steel, -74, -39, 148, 39);
+      disc(0, -39, 74, '#dce6e8'); disc(0, -39, 51, '#425363');
+      x.restore();
+      label('ISO     1 : 2', 415, 260, '#e8f1f9');
     } else {
-      x.fillStyle = '#e2e8f0'; x.fillRect(0, 0, 70, 160);
-      x.fillStyle = '#2f8cff'; x.font = 'bold 40px Arial'; x.textAlign = 'center'; x.fillText('DJB', 164, 70);
-      x.fillStyle = '#475569';
-      for (let y = 90; y < 150; y += 10) x.fillRect(84, y, 60 + r() * 100, 4);
-      for (let y = 10; y < 150; y += 14) x.fillRect(8, y, 40 + r() * 20, 5);
+      const auto = variant === 4, color = auto ? '#ffad61' : '#62c8ec';
+      label(auto ? 'AUTO' : 'DJB', 18, 56, color, 24);
+      label(auto ? 'Thermal cycle    /    02' : 'Signal capture   /   08', 162, 52, '#dae6ed', 14);
+      rect('#101822', 18, 73, 476, 182);
+      for (let i = 0; i < 12; i++) rect('#293745', 27 + i * 41, 75, 1, 177);
+      for (let i = 0; i < 7; i++) rect('#293745', 20, 80 + i * 27, 472, 1);
+      for (let k = 0; k < 3; k++) {
+        x.beginPath(); x.strokeStyle = [color, '#6acdb3', '#a89ee5'][k]; x.lineWidth = 2;
+        for (let i = 0; i <= 458; i++) {
+          const v = auto ? Math.sin(i / 57 + k * 1.2) * 52 + r() * 7 : Math.sin(i / 12 + k * 2.094) * 65;
+          x.lineTo(27 + i, 162 + v + (k - 1) * 8);
+        }
+        x.stroke();
+      }
     }
-    const t = toTexture(c, { repeat: false }); return t;
+    rect('#263b4b', 0, 274, 512, 14);
+    label('Ready', 8, 284, '#adc9d2', 9);
+    label('14:21', 470, 284, '#adc9d2', 9);
+    return toTexture(c, { repeat: false });
   }),
 
   rack: () => cached('rack', () => {
@@ -336,6 +442,60 @@ export const TEX = {
         x.fillStyle = r() > 0.3 ? ['#22c55e', '#22c55e', '#38bdf8', '#f59e0b'][r() * 4 | 0] : '#1f2937';
         x.fillRect(90 + k * 7, y + 9, 4, 4);
       }
+    }
+    return toTexture(c, { repeat: false });
+  }),
+
+  // Two original wall graphics double as tabletop working drawings.
+  blueprint: () => cached('blueprint', () => {
+    const [c, x] = makeCanvas(1024, 512);
+    x.fillStyle = '#203e53'; x.fillRect(0, 0, 1024, 512);
+    x.lineWidth = 1; x.strokeStyle = '#345368';
+    for (let i = 0; i < 1024; i += 24) {
+      x.strokeRect(i, 0, 24, 512); x.strokeRect(0, i, 1024, 24);
+    }
+    x.strokeStyle = '#d4edf0'; x.lineWidth = 2; x.strokeRect(19, 19, 986, 474);
+    x.fillStyle = '#e9faff'; x.font = 'bold 27px monospace'; x.fillText('MW    /    DESIGN OFFICE', 46, 69);
+    x.font = '18px monospace'; x.fillText('PLANETARY DRIVE     A04    REV 03', 620, 467);
+    x.strokeRect(592, 424, 413, 69);
+    function gear(cx, cy, r, teeth) {
+      x.save(); x.translate(cx, cy);
+      for (const scale of [0.38, 0.49, 0.83]) {
+        x.beginPath(); x.arc(0, 0, r * scale, 0, Math.PI * 2); x.stroke();
+      }
+      x.beginPath();
+      for (let i = 0; i < teeth * 4; i++) {
+        const a = i * Math.PI / (teeth * 2), edge = i % 4 < 2 ? r : r - 8;
+        x.lineTo(Math.cos(a) * edge, Math.sin(a) * edge);
+      }
+      x.closePath(); x.stroke(); x.restore();
+    }
+    gear(243, 273, 80, 26);
+    for (let i = 0; i < 3; i++) gear(243 + 118 * Math.cos(i * 2.094), 273 + 118 * Math.sin(i * 2.094), 46, 14);
+    gear(243, 273, 176, 60);
+    x.save(); x.translate(652, 232); x.scale(0.58, 1); x.transform(1, -0.23, 0, 1, 0, 0);
+    for (const shift of [0, 220, 460]) gear(shift, -shift * 0.12, 152 - shift * 0.23, 36);
+    x.restore();
+    x.setLineDash([20, 7, 3, 7]); x.strokeStyle = '#e1a570';
+    x.beginPath(); x.moveTo(42, 273); x.lineTo(980, 216); x.moveTo(243, 85); x.lineTo(243, 474); x.stroke();
+    return toTexture(c, { repeat: false });
+  }),
+
+  notices: () => cached('notices', () => {
+    const [c, x] = makeCanvas(768, 384), r = rand(547);
+    x.fillStyle = '#a88a6a'; x.fillRect(0, 0, 768, 384); noise(x, 768, 384, 39, 179);
+    x.fillStyle = '#172e43'; x.fillRect(0, 0, 768, 53);
+    x.font = 'bold 25px Arial'; x.fillStyle = '#fbf6e2'; x.fillText('PROJECTS      /      WEEKLY REVIEW', 24, 36);
+    for (let i = 0; i < 6; i++) {
+      x.save(); x.translate(80 + 121 * i, 80 + r() * 34); x.rotate(0.18 * r() - 0.09);
+      x.fillStyle = '#735941'; x.fillRect(-48, 4, 104, 160);
+      x.fillStyle = '#f6f1e7'; x.fillRect(-52, 0, 104, 160);
+      x.fillStyle = i % 2 ? '#397c91' : '#ce7340'; x.fillRect(-44, 13, 84, 9);
+      x.fillStyle = '#6e8189';
+      for (let j = 0; j < 11; j++) x.fillRect(-43, 33 + 10 * j, 42 + r() * 42, 3);
+      x.fillStyle = '#a02d28'; x.beginPath(); x.arc(0, 5, 4, 0, Math.PI * 2); x.fill();
+      x.fillStyle = i % 2 ? '#f5db7b' : '#9bc7cc'; x.fillRect(-35, 166, 70, 70);
+      x.restore();
     }
     return toTexture(c, { repeat: false });
   }),
@@ -365,9 +525,19 @@ export const TEX = {
 
   logo: (text, color) => cached('logo' + text, () => {
     const [c, x] = makeCanvas(1024, 256);
-    x.clearRect(0, 0, 1024, 256);
-    x.fillStyle = color; x.font = '900 170px Impact, "Arial Black", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillText(text, 512, 138);
+    const west = text === 'AUTOMOTIVE';
+    x.fillStyle = '#102331'; x.fillRect(0, 0, 1024, 256);
+    x.fillStyle = color; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 3; i++) {
+      x.fillStyle = i === 2 ? '#22313c' : '#fff';
+      x.beginPath(); x.moveTo(24 + i * 51, 188); x.lineTo(71 + i * 51, 68);
+      x.lineTo(109 + i * 51, 68); x.lineTo(62 + i * 51, 188); x.fill();
+    }
+    x.fillStyle = '#fff'; x.font = '900 119px Arial';
+    x.fillText(west ? 'AUTO' : 'DJB', 308, 145);
+    x.fillStyle = '#a4b9c4'; x.font = 'bold 30px Arial';
+    x.fillText(west ? 'AUTOMOTIVE    /    WEST WING' : 'ENERGY SYSTEMS    /    EAST WING', 314, 203);
+    x.fillStyle = color; x.fillRect(989, 47, 5, 162);
     return toTexture(c, { repeat: false });
   }),
 
@@ -506,7 +676,7 @@ export function materials() {
     plantPot: std({ color: 0x3b3b3b, roughness: 0.8 }),
     leaf: std({ color: 0x2f7a34, roughness: 0.75, side: THREE.DoubleSide }),
     leafDark: std({ color: 0x1e5a25, roughness: 0.8, side: THREE.DoubleSide }),
-    lightPanel: std({ map: TEX.lightLens(), emissiveMap: TEX.lightLens(), color: 0xffffff, emissive: 0xfff2d9, emissiveIntensity: 1.8, roughness: 0.42 }),
+    lightPanel: std({ map: TEX.lightLens(), emissiveMap: TEX.lightLens(), color: 0xffffff, emissive: 0xf2f8ff, emissiveIntensity: 2.9, roughness: 0.42 }),
     vent: std({ map: TEX.vent(), roughness: 0.64, metalness: 0.28 }),
     contactShadow: new THREE.MeshBasicMaterial({ map: TEX.contactShadow(), transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, toneMapped: false }),
     windowLight: new THREE.MeshBasicMaterial({ map: TEX.windowLight(), transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, toneMapped: false }),
@@ -514,13 +684,16 @@ export function materials() {
       ['conference', 'CONFERENCE', '04 / 01'], ['reception', 'RECEPTION', '04 / 02'], ['office', 'DIRECTOR', '04 / 03'],
       ['kitchen', 'BREAK ROOM', '04 / 04'], ['print', 'PRINT & COPY', '04 / 05'], ['server', 'SERVER ACCESS', '04 / 06'],
       ['garage', 'AUTOMOTIVE', 'WEST / SERVICE'], ['lounge', 'DJB OFFICES', 'EAST / OPERATIONS'],
-    ].map(([key, label, number]) => [key, std({ map: TEX.sign(label, number), roughness: 0.55, metalness: 0.15 })])),
+    ].map(([key, label, number]) => [key, std({ map: TEX.sign(label, number), roughness: 0.55, emissive: 0xffffff, emissiveMap: TEX.sign(label, number), emissiveIntensity: 0.45 })])),
     glass: new THREE.MeshPhysicalMaterial({
       color: 0xc8d9d4, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.13,
       envMapIntensity: 1.0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     }),
-    city: new THREE.MeshBasicMaterial({ map: TEX.city(), toneMapped: false, color: 0xd8e2ea }),
+    facade: new THREE.MeshBasicMaterial({ map: TEX.facade(), toneMapped: false }),
+    city: new THREE.MeshBasicMaterial({ map: TEX.city(), toneMapped: false, color: 0xffffff }),
     rack: std({ map: TEX.rack(), emissiveMap: TEX.rack(), emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.5, metalness: 0.4 }),
+    blueprint: std({ map: TEX.blueprint(), roughness: 0.73 }),
+    notices: std({ map: TEX.notices(), roughness: 0.82 }),
     whiteboard: std({ map: TEX.whiteboard(), roughness: 0.25 }),
     screens: Array.from({ length: 6 }, (_, i) => std({
       map: TEX.screen(i), emissiveMap: TEX.screen(i), emissive: 0xffffff, emissiveIntensity: 0.48, roughness: 0.25,
@@ -531,10 +704,10 @@ export function materials() {
       std({ map: TEX.poster('RH IS\nWATCHING', '#7f1d1d', '#fecaca'), roughness: 0.6 }),
       std({ map: TEX.poster('Q4 OR\nDIE', '#14532d', '#bbf7d0'), roughness: 0.6 }),
     ],
-    logoAuto: new THREE.MeshStandardMaterial({ map: TEX.logo('AUTOMOTIVE', '#ff7a1a'), transparent: true, roughness: 0.5, emissive: 0xff7a1a, emissiveIntensity: 0.25, emissiveMap: TEX.logo('AUTOMOTIVE', '#ff7a1a') }),
-    logoDjb: new THREE.MeshStandardMaterial({ map: TEX.logo('DJB', '#2f8cff'), transparent: true, roughness: 0.5, emissive: 0x2f8cff, emissiveIntensity: 0.25, emissiveMap: TEX.logo('DJB', '#2f8cff') }),
-    orangeTrim: std({ color: 0xc67936, roughness: 0.58 }),
-    blueTrim: std({ color: 0x47738b, roughness: 0.58 }),
+    logoAuto: new THREE.MeshStandardMaterial({ map: TEX.logo('AUTOMOTIVE', '#ff7a1a'), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.6, emissiveMap: TEX.logo('AUTOMOTIVE', '#ff7a1a') }),
+    logoDjb: new THREE.MeshStandardMaterial({ map: TEX.logo('DJB', '#2f8cff'), roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.6, emissiveMap: TEX.logo('DJB', '#2f8cff') }),
+    orangeTrim: std({ color: 0xe26a23, roughness: 0.58 }),
+    blueTrim: std({ color: 0x246da8, roughness: 0.58 }),
   };
   return lib;
 }

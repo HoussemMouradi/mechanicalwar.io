@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { materials } from './textures.js';
+import { materials, TEX } from './textures.js';
 import { StaticBatch, boxGeo, beveledBoxGeo, planeGeo, trs } from './geometry.js';
 import { buildPropMesh } from './props.js';
 import { PROPS } from './config.js';
@@ -15,13 +15,15 @@ export const BOUNDS = { minX: -40, maxX: 40, minZ: -28, maxZ: 28 };
 //   south z>15  : kitchen | print room | server room
 export function buildWorld(scene, quality) {
   const M = materials();
+  const xs = [-36, -31, -26, -20, -15, -10, -3, 3, 10, 15, 20, 26, 31, 36];
+  const zs = [-25, -20, -10, -4, 4, 10, 20, 25];
   const batch = new StaticBatch();
   const colliders = [], radar = [], gunSpots = [], propSpots = [];
   const root = new THREE.Group();
   root.name = 'world';
   scene.add(root);
 
-  const frost = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6, transparent: true, opacity: 0.55, depthWrite: false });
+  const frost = new THREE.MeshStandardMaterial({ color: 0xd2ebf4, roughness: 0.6, transparent: true, opacity: 0.38, depthWrite: false });
   const carpetBlue = M.carpet.clone(); carpetBlue.color = new THREE.Color(0xa8b6b7); carpetBlue.userData.meters = 2;
   const carpetWarm = M.carpet.clone(); carpetWarm.color = new THREE.Color(0xc6bc9f); carpetWarm.userData.meters = 2;
   const stone = new THREE.MeshStandardMaterial({ color: 0xbab9ae, roughness: 0.31, normalMap: M.concrete.normalMap, normalScale: new THREE.Vector2(0.25, 0.25) });
@@ -30,7 +32,7 @@ export function buildWorld(scene, quality) {
   const rubber = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
   const carPaint = new THREE.MeshPhysicalMaterial({ color: 0xd9480f, roughness: 0.3, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.1 });
   const cardboard = new THREE.MeshStandardMaterial({ color: 0xb08850, roughness: 0.95 });
-  const bookMats = [0x7f1d1d, 0x1e3a8a, 0x14532d, 0x78350f, 0x334155, 0xa16207].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
+  const bookMats = [0x9d412f, 0x486b87, 0x527763, 0xd8c4a8, 0x334155, 0xa17126].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
 
   // Baked contact occlusion remains visible with dynamic shadows disabled. It is
   // static, batched and confined to the floor, so low/mobile adds no light passes.
@@ -43,16 +45,33 @@ export function buildWorld(scene, quality) {
     if (opts.radar !== false) radar.push({ x, z, hx, hz, tall: y + hy > 1.6, glass: !!opts.glass });
   }
 
+  // A few extra vertices along painted walls support soft, baked light falloff.
+  function plaster(w, h, d, meters) {
+    const g = new THREE.BoxGeometry(w, h, d, Math.ceil(w / 2.2), Math.ceil(h / 0.84), Math.ceil(d / 2.2));
+    const { normal, uv } = g.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const a = normal.getX(i) ? d : w, b = normal.getY(i) ? d : h;
+      uv.setXY(i, uv.getX(i) * a / meters, uv.getY(i) * b / meters);
+    }
+    return g;
+  }
+
   // Box with bottom at y0; textures tile in world space.
   function solid(x, y0, z, w, h, d, mat, opts = {}) {
     const finishEdge = h <= 0.15 && h >= 0.025 && w > 1 && d > 0.4 && [M.wood, M.darkWood, stone].includes(mat);
-    const geo = finishEdge ? beveledBoxGeo(w, h, d, Math.min(0.012, h * 0.25), mat.userData.meters || 0) : boxGeo(w, h, d, mat.userData.meters || 0);
+    const geo = mat === M.drywall ? plaster(w, h, d, mat.userData.meters) : finishEdge ? beveledBoxGeo(w, h, d, Math.min(0.012, h * 0.25), mat.userData.meters || 0) : boxGeo(w, h, d, mat.userData.meters || 0);
     batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false });
     if (opts.collide !== false) collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, opts);
     if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0);
   }
 
   function deco(geo, mat, matrix, cast = true) { batch.add(geo, mat, matrix, { cast }); }
+
+  // All architectural trim goes straight into the static batch, outside the
+  // collision, pickup and radar paths.
+  function trim(mat, x, y, z, w, h, d) {
+    deco(boxGeo(w, h, d, mat.userData.meters || 0), mat, trs(x, y, z), false);
+  }
 
   // Stamps a prop-style group as static scenery (no physics).
   function stamp(group, x, y, z, ry = 0) {
@@ -133,6 +152,7 @@ export function buildWorld(scene, quality) {
   // Exterior wall along x with a band of windows and a city view behind it.
   function windowWall(z, from, to, inward) {
     const len = to - from, mid = (from + to) / 2;
+    trim(M.frame, mid, 3.35, z + inward * 0.147, len, 0.099, 0.12);
     solid(mid, 0, z, len, 0.95, 0.3, M.drywall, { collide: false });
     solid(mid, 2.75, z, len, WALL_H - 2.75, 0.3, M.drywall, { collide: false });
     solid(mid, 0.93, z + inward * 0.2, len, 0.05, 0.22, stone, { radar: false });
@@ -142,10 +162,10 @@ export function buildWorld(scene, quality) {
     solid(mid, 2.71, z + inward * 0.14, len, 0.08, 0.12, M.greyPlastic, { collide: false });
     for (let x = from + 1.25; x < to; x += 2.5) {
       // Partially raised venetian blinds add real silhouette detail against daylight.
-      for (let n = 0; n < 4; n++) {
+      for (let n = 0; n < 3 + Math.abs(Math.round(x / 2.5)) % 5; n++) {
         deco(boxGeo(2.38, 0.022, 0.10), M.greyPlastic, trs(x, 2.61 - n * 0.08, z + inward * 0.13, inward * 0.2), false);
       }
-      if (inward < 0 && x > -26 && x < 26) {
+      if (inward < 0 && !quality.shadows) {
         batch.add(planeGeo(2.32, 3.6), M.windowLight, trs(x - 0.7, 0.008, z - 2.6, -Math.PI / 2, 0, -0.2), { cast: false, receive: false });
       }
     }
@@ -155,15 +175,42 @@ export function buildWorld(scene, quality) {
 
   /* ---------- shell ---------- */
   const W = BOUNDS.maxX - BOUNDS.minX, D = BOUNDS.maxZ - BOUNDS.minZ;
-  deco(planeGeo(W, D, 2), M.carpet, trs(0, 0, 0, -Math.PI / 2), false);
-  batch.add(planeGeo(W, D, 1.2), M.ceiling, trs(0, WALL_H, 0, Math.PI / 2), { cast: true, receive: true });
-  const floorPatch = (x0, x1, z0, z1, mat) => deco(planeGeo(x1 - x0, z1 - z0, mat.userData.meters), mat, trs((x0 + x1) / 2, 0.004, (z0 + z1) / 2, -Math.PI / 2), false);
+  const floorMats = new Map();
+  function floorFinish(source) {
+    if (floorMats.has(source)) return floorMats.get(source);
+    const mat = source.clone();
+    mat.lightMap = TEX.bounce(false, xs, zs, W, D);
+    mat.lightMapIntensity = 5.4;
+    floorMats.set(source, mat);
+    return mat;
+  }
+  deco(planeGeo(W, D, 2), floorFinish(M.carpet), trs(0, 0, 0, -Math.PI / 2), false);
+  const ceiling = M.ceiling.clone();
+  ceiling.lightMap = TEX.bounce(true, xs, zs, W, D);
+  ceiling.lightMapIntensity = 2.4;
+  batch.add(planeGeo(W, D, 1.2), ceiling, trs(0, WALL_H, 0, Math.PI / 2), { cast: true, receive: true });
+  // A roof above the suspended tiles stops low-angle light from leaking
+  // through the plenum wherever the PCF kernel overlaps the ceiling.
+  if (quality.shadows) batch.add(planeGeo(W + 1, D + 1), ceiling, trs(0, WALL_H + 0.32, 0, Math.PI / 2));
+  const floorPatch = (x0, x1, z0, z1, mat) => deco(planeGeo(x1 - x0, z1 - z0, mat.userData.meters), floorFinish(mat), trs((x0 + x1) / 2, 0.004, (z0 + z1) / 2, -Math.PI / 2), false);
   floorPatch(-40, -28, -28, 28, M.concrete);
   floorPatch(28, 40, -28, 28, carpetBlue);
   floorPatch(-24, -6, 15, 28, M.tiles);
   floorPatch(6, 24, 15, 28, M.concrete);
   floorPatch(-6, 6, -28, -15, M.wood);
   floorPatch(6, 24, -28, -15, carpetWarm);
+
+  // The circulation path is a graphite inset, edged in each department's color.
+  const runner = M.carpet.clone(); runner.color.setHex(0xb5c7d7);
+  floorPatch(-28, 28, -2, 2, runner);
+  for (const side of [-1, 1]) {
+    const accent = side < 0 ? M.orangeTrim : M.blueTrim;
+    for (const z of [-2, 2]) {
+      trim(accent, side * 14, 0.006, z, 27.96, 0.002, 0.055);
+      trim(M.frame, side * 14, 0.005, z * 1.04, 27.96, 0.002, 0.03);
+      trim(accent, side * 34, 0.007, z, 11.95, 0.002, 0.08);
+    }
+  }
 
   windowWall(BOUNDS.minZ, BOUNDS.minX, BOUNDS.maxX, 1);
   windowWall(BOUNDS.maxZ, BOUNDS.minX, BOUNDS.maxX, -1);
@@ -174,16 +221,59 @@ export function buildWorld(scene, quality) {
   for (const [z, ry] of [[-70, 0], [70, Math.PI]]) deco(new THREE.PlaneGeometry(260, 65), cityMat, trs(0, -8, z, 0, ry), false);
   for (const [x, ry] of [[-90, Math.PI / 2], [90, -Math.PI / 2]]) deco(new THREE.PlaneGeometry(200, 65), cityMat, trs(x, -8, 0, 0, ry), false);
 
+  // Mid-distance rooftops give the skyline depth when strafing by a window.
+  for (const side of [-1, 1]) {
+    for (const [x, z, w, top] of [[-52, 53, 17, 12], [-25, 46, 13, 4], [-4, 61, 18, 9], [18, 47, 16, -1], [42, 57, 12, 16]]) {
+      const cx = x * side, cz = side * z;
+      deco(boxGeo(w, 26, 9, 24), M.facade, trs(cx, top - 13, cz), false);
+      trim(M.greyPlastic, cx, top, cz, w + 0.25, 0.45, 9.3);
+      trim(M.metal, cx + 2, top + 0.75, cz, w * 0.45, 1.5, 4);
+      trim(M.frame, cx + 1.2, top + 2.7, cz, 0.12, 3.2, 0.12);
+    }
+  }
+
   /* ---------- spawn walls ---------- */
   const spawnGaps = [[-19, -15.5], [-2.5, 2.5], [15.5, 19]];
   wall('z', -28, BOUNDS.minZ, BOUNDS.maxZ, spawnGaps);
   wall('z', 28, BOUNDS.minZ, BOUNDS.maxZ, spawnGaps);
-  solid(-28.12, 0.1, 0, 0.05, 0.25, 56, M.orangeTrim, { collide: false });
-  solid(28.12, 0.1, 0, 0.05, 0.25, 56, M.blueTrim, { collide: false });
-  deco(new THREE.PlaneGeometry(9, 2.25), M.logoAuto, trs(-39.83, 2.1, 0, 0, Math.PI / 2), false);
-  deco(new THREE.PlaneGeometry(6, 2.25), M.logoDjb, trs(39.83, 2.1, 0, 0, -Math.PI / 2), false);
-  deco(new THREE.PlaneGeometry(6, 1.5), M.logoAuto, trs(-28.12, 2.75, 9, 0, -Math.PI / 2), false);
-  deco(new THREE.PlaneGeometry(3.6, 1.35), M.logoDjb, trs(28.12, 2.75, -9, 0, Math.PI / 2), false);
+  // Portal cladding is split at the six openings. Both faces use the same
+  // team stripe so a doorway reads clearly from the corridor and from spawn.
+  for (const side of [-1, 1]) {
+    const x = 28 * side, accent = side < 0 ? M.orangeTrim : M.blueTrim;
+    const logo = side < 0 ? M.logoAuto : M.logoDjb;
+    for (const seg of segments(-28, 28, spawnGaps)) {
+      const len = seg.b - seg.a, mid = (seg.a + seg.b) / 2;
+      if (seg.gap) {
+        trim(M.accentWall, x, 2.83, mid, 0.265, 1.05, len + 0.5);
+        trim(accent, x, 3.28, mid, 0.28, 0.13, len + 0.5);
+        trim(M.lightPanel, x, 2.34, mid, 0.28, 0.035, len);
+        trim(M.metal, x, 0.007, mid, 0.34, 0.003, len);
+        for (const e of [seg.a - 0.125, seg.b + 0.125]) {
+          trim(accent, x, 1.15, e, 0.27, 2.3, 0.23);
+          trim(M.darkMetal, x, 0.25, e, 0.28, 0.5, 0.23);
+        }
+        for (const face of [-1, 1]) {
+          const ry = face * Math.PI / 2;
+          deco(planeGeo(2.94, 0.735), logo, trs(x + face * 0.14, 2.806, mid, 0, ry), false);
+        }
+      } else {
+        trim(M.accentWall, x, 0.55, mid, 0.223, 0.9, len);
+        trim(accent, x, 1, mid, 0.24, 0.085, len);
+        trim(M.metal, x, 0.2, mid, 0.24, 0.035, len);
+        const panels = Math.ceil(len / 1.6);
+        for (let i = 1; i < panels; i++) trim(M.greyPlastic, x, 2.18, seg.a + i * len / panels, 0.205, 2.27, 0.014);
+        for (const face of [-1, 1]) {
+          const ry = face * Math.PI / 2;
+          if (len > 10) {
+            trim(M.darkWood, x + face * 0.12, 1.95, mid, 0.04, 1.73, 3.48);
+            const board = Math.sign(mid) === face ? M.blueprint : M.notices;
+            deco(planeGeo(3.32, 1.59), board, trs(x + face * 0.145, 1.95, mid, 0, ry), false);
+          } else deco(planeGeo(1.4, 1.97), M.posters[side < 0 ? 1 : 2], trs(x + face * 0.115, 2.09, mid, 0, ry), false);
+        }
+      }
+    }
+    deco(planeGeo(6.4, 1.6), logo, trs(side * 39.83, 2.12, 0, 0, -side * Math.PI / 2), false);
+  }
 
   // Legible room signage and door thresholds help players identify routes.
   function roomSign(key, x, y, z, ry = 0) {
@@ -191,14 +281,22 @@ export function buildWorld(scene, quality) {
     const outward = new THREE.Vector3(0, 0, 0.016).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry);
     deco(planeGeo(1.58, 0.395), M.roomSigns[key], trs(x + outward.x, y, z + outward.z, 0, ry), false);
   }
-  roomSign('garage', -27.87, 2.72, -4.2, Math.PI / 2);
-  roomSign('lounge', 27.87, 2.72, 4.2, -Math.PI / 2);
-  roomSign('conference', -15, 2.72, -14.92);
-  roomSign('office', 15, 2.72, -14.92);
-  roomSign('kitchen', -15, 2.72, 14.88, Math.PI);
-  roomSign('server', 15, 2.72, 14.88, Math.PI);
+  roomSign('garage', -27.87, 1.62, -3.91, Math.PI / 2);
+  roomSign('lounge', 27.87, 1.62, 3.91, -Math.PI / 2);
   roomSign('reception', 0, 1.45, -26.02);
-  roomSign('print', 0, 2.72, 27.82, Math.PI);
+  roomSign('print', 0, 3.03, 27.82, Math.PI);
+  for (const side of [-1, 1]) {
+    const trimColor = side < 0 ? M.orangeTrim : M.blueTrim;
+    trim(trimColor, side * 15, 2.31, 15, 8, 0.045, 0.231);
+    for (const x of [9.75, 19.75]) {
+      roomSign(side < 0 ? 'kitchen' : 'server', side * x, 2.79, 14.88, Math.PI);
+      for (const edge of [-1, 1]) trim(trimColor, side * x + edge * 1.32, 1.15, 15, 0.12, 2.3, 0.25);
+    }
+    for (const x of [9.6, 20.4]) {
+      roomSign(side < 0 ? 'conference' : 'office', side * x, 2.79, -14.92);
+      trim(trimColor, side * x, 2.31, -15, 2.2, 0.073, 0.135);
+    }
+  }
 
   /* ---------- north rooms ---------- */
   wall('z', -24, -28, -15, [[-24, -21]]);
@@ -238,8 +336,12 @@ export function buildWorld(scene, quality) {
   prop('phone', 2.2, 1.1, -20.5, 0.3);
   prop('stapler', -2, 1.1, -20.6, -0.4);
   solid(0, 0, -26.2, 8, WALL_H, 0.3, M.accentWall);
-  deco(new THREE.PlaneGeometry(7, 1.2), M.logoAuto, trs(-1.8, 2.3, -26.04, 0, 0, 0, [0.5, 0.8, 1]), false);
-  deco(new THREE.PlaneGeometry(4, 1.5), M.logoDjb, trs(2.2, 2.3, -26.04, 0, 0, 0, [0.5, 0.8, 1]), false);
+  for (const side of [-1, 1]) {
+    deco(planeGeo(3.25, 0.8125), side < 0 ? M.logoAuto : M.logoDjb, trs(1.82 * side, 2.34, -26.04), false);
+    for (let i = 0; i < 6; i++) trim(M.wood, side * (3.49 + 0.09 * i), 1.7, -25.996, 0.05, 3.35, 0.11);
+  }
+  for (let i = -28; i <= 28; i++) trim(M.wood, 0.104 * i, 0.56, -20.33, 0.066, 0.85, 0.067);
+  trim(M.lightPanel, 0, 0.086, -20.334, 5.95, 0.018, 0.038);
   for (const x of [-4.2, 4.2]) { solid(x, 0, -16.6, 1.8, 0.45, 0.8, M.leather); solid(x, 0.45, -16.25, 1.8, 0.45, 0.12, M.leather, { radar: false }); }
   prop('plant', -5.4, 0, -25.4, 0, 1);
   prop('plant', 5.4, 0, -25.4, 0, 2);
@@ -258,10 +360,13 @@ export function buildWorld(scene, quality) {
   for (let z = -27.2; z <= -16; z += 1.1) {
     solid(23.7, 0, z, 0.4, 2.2, 1.0, M.darkWood, { collide: false });
     for (let shelf = 0; shelf < 4; shelf++) {
+      trim(M.wood, 23.48, 0.18 + shelf * 0.52, z, 0.048, 0.034, 1.04);
       let cz = z - 0.42;
       while (cz < z + 0.4) {
         const w = 0.05 + ((cz * 97 + shelf * 13) % 1 + 1) % 1 * 0.05;
-        deco(boxGeo(0.28, 0.3 + (shelf % 2) * 0.05, w), bookMats[Math.abs(Math.floor(cz * 31 + shelf * 7)) % 6], trs(23.62, 0.2 + shelf * 0.52 + 0.16, cz + w / 2));
+        // Only the spine is visible against the continuous shelf back.
+        const h = 0.29 + (shelf % 2) * 0.05 + 0.036 * Math.sin(cz * 79);
+        deco(planeGeo(w, h), bookMats[Math.abs(Math.floor(cz * 31 + shelf * 7)) % 6], trs(23.49, 0.2 + shelf * 0.52 + h / 2, cz + w / 2, 0, -Math.PI / 2), false);
         cz += w + 0.008;
       }
     }
@@ -286,6 +391,13 @@ export function buildWorld(scene, quality) {
   // Kitchen
   solid(-17, 0, 27.35, 10, 0.88, 0.65, M.darkWood);
   solid(-17, 0.88, 27.35, 10.1, 0.05, 0.7, stone, { radar: false });
+  for (let i = 0; i < 12; i++) {
+    const x = -22 + (i + 0.5) * 10 / 12;
+    trim(M.wood, x, 0.48, 27.01, 0.822, 0.76, 0.04);
+    trim(M.frame, x, 0.77, 26.97, 0.29, 0.024, 0.052);
+  }
+  deco(new THREE.TorusGeometry(0.13, 0.017, 8, 20, Math.PI), M.chrome, trs(-15, 1.11, 27.4, 0, Math.PI / 2));
+  trim(M.chrome, -15, 1.02, 27.53, 0.034, 0.2, 0.034);
   solid(-15, 0.9, 27.35, 0.9, 0.04, 0.5, M.chrome, { collide: false });
   solid(-20, 0.93, 27.4, 0.5, 0.35, 0.4, M.blackPlastic);
   solid(-20, 1.28, 27.4, 0.5, 0.05, 0.4, M.chrome, { collide: false });
@@ -365,6 +477,12 @@ export function buildWorld(scene, quality) {
         const v = podMonitorVariants[(podIndex++) % 6];
         stamp(buildPropMesh('monitor', v), dx - 0.3, TOP + 0.24, mz, facing);
         stamp(buildPropMesh('monitor', v + 1), dx + 0.3, TOP + 0.24, mz, facing + (row < 0 ? 0.2 : -0.2));
+        // Scattered review sheets stay flat under the movable desk equipment.
+        if (podIndex % 3 !== 0) {
+          const shift = podIndex % 5 === 1 ? 0.56 : -0.56;
+          deco(planeGeo(0.214, 0.291), M.whitePlastic, trs(dx + shift, TOP + 0.002, cz + row * 0.49, -Math.PI / 2, 0, 0.13), false);
+          deco(planeGeo(0.297, 0.21), M.blueprint, trs(dx + shift, TOP + 0.003, cz + row * 0.56, -Math.PI / 2, 0, facing - 0.17), false);
+        }
         prop('keyboard', dx, TOP, cz + row * 0.62, 0, podIndex);
         if (podIndex % 3 === 0) prop('mug', dx + 0.55, TOP, cz + row * 0.6, 0, podIndex);
         if (podIndex % 5 === 1) prop('phone', dx - 0.6, TOP, cz + row * 0.58, row < 0 ? 0.3 : Math.PI - 0.3);
@@ -388,19 +506,38 @@ export function buildWorld(scene, quality) {
     solid(x, 0, z, 0.8, WALL_H, 0.8, M.concrete);
     solid(x, 0, z, 0.85, 0.13, 0.85, M.baseboard, { collide: false });
     solid(x, WALL_H - 0.12, z, 0.92, 0.1, 0.92, M.greyPlastic, { collide: false });
+    const accent = x < 0 ? M.orangeTrim : M.blueTrim;
+    trim(M.accentWall, x, 0.51, z, 0.822, 0.76, 0.822);
+    trim(accent, x, 0.94, z, 0.824, 0.1, 0.824);
+    trim(accent, x, 2.69, z, 0.828, 0.055, 0.828);
+    trim(M.accentWall, x, 2.98, z, 0.833, 0.52, 0.833);
+    for (const face of [-1, 1]) {
+      deco(planeGeo(0.79, 0.198), x < 0 ? M.logoAuto : M.logoDjb, trs(x + face * 0.418, 2.99, z, 0, face * Math.PI / 2), false);
+    }
     prop('plant', x + 0.75, 0, z + 0.75, 0, Math.abs(x | 0));
   }
   prop('extinguisher', -12.5, 0, -0.55);
   prop('extinguisher', 12.5, 0, 0.55);
   solid(0, 0, 0, 4.2, 1.1, 1.2, M.darkWood);
   solid(0, 1.1, 0, 4.3, 0.04, 1.3, stone, { radar: false });
+  for (const side of [-1, 1]) {
+    trim(M.frame, 0, 0.12, side * 0.608, 4.21, 0.24, 0.024);
+    trim(M.lightPanel, 0, 1.035, side * 0.609, 4.12, 0.018, 0.024);
+    for (let i = -9; i <= 9; i++) trim(M.wood, 0.21 * i, 0.61, side * 0.617, 0.174, 0.72, 0.047);
+    trim(M.accentWall, side * 2.109, 0.558, 0, 0.033, 1.06, 1.202);
+    deco(planeGeo(1.09, 0.2725), side < 0 ? M.logoAuto : M.logoDjb, trs(side * 2.13, 0.665, 0, 0, side * Math.PI / 2), false);
+  }
   gun('ak47', 0, 1.14, 0);
   prop('printer', -1.4, 1.14, 0.1, 0.1);
   prop('mug', 1.2, 1.14, -0.2, 0, 1);
   solid(-12, 0, 8, 0.5, 2.0, 2.4, M.darkWood);
   solid(12, 0, -8, 0.5, 2.0, 2.4, M.darkWood);
   for (const [x, z] of [[-12, 8], [12, -8]]) for (let s = 0; s < 3; s++) {
-    for (let k = -1.05; k < 1.05; k += 0.07) deco(boxGeo(0.34, 0.3, 0.055), bookMats[Math.abs(Math.floor(k * 50 + s * 3 + x)) % 6], trs(x, 0.3 + s * 0.6 + 0.15, z + k));
+    trim(M.wood, x, 0.23 + s * 0.6, z, 0.58, 0.045, 2.39);
+    for (let k = -1.05; k < 1.05; k += 0.07) {
+      const h = 0.34 + 0.08 * Math.sin(k * 49), mat = bookMats[Math.abs(Math.floor(k * 50 + s * 3 + x)) % 6];
+      for (const side of [-1, 1]) deco(planeGeo(0.055, h), mat, trs(x + side * 0.26, 0.247 + s * 0.6 + h / 2, z + k, 0, side * Math.PI / 2), false);
+    }
   }
   for (const [x, z] of [[-9, -12.5], [9, 12.5]]) solid(x, 0, z, 2.4, 1.25, 0.5, M.frame);
   gun('ak47', -26, 0, 8);
@@ -413,28 +550,99 @@ export function buildWorld(scene, quality) {
   gun('scar', 2.5, 0, -18);
   prop('bin', -9.5, 0, -12, 0);
   prop('bin', 9.5, 0, 12, 0);
-  deco(new THREE.PlaneGeometry(1.1, 1.55), M.posters[1], trs(-23.88, 1.7, -8, 0, Math.PI / 2), false);
-  deco(new THREE.PlaneGeometry(1.1, 1.55), M.posters[2], trs(23.88, 1.7, 8, 0, -Math.PI / 2), false);
+  deco(new THREE.PlaneGeometry(0.64, 0.9), M.posters[1], trs(-23.59, 1.7, -8, 0, Math.PI / 2), false);
+  deco(new THREE.PlaneGeometry(0.64, 0.9), M.posters[2], trs(23.59, 1.7, 8, 0, -Math.PI / 2), false);
 
   /* ---------- AUTO spawn: automotive garage ---------- */
   function car(cx, cz) {
-    const g = new THREE.Group();
-    const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); };
-    add(new THREE.BoxGeometry(1.85, 0.62, 4.3), carPaint, 0, 0.62, 0);
-    add(new THREE.BoxGeometry(1.6, 0.55, 2.1), carPaint, 0, 1.2, -0.2);
-    add(new THREE.BoxGeometry(1.62, 0.45, 2.0), M.glass, 0, 1.2, -0.2);
-    add(new THREE.BoxGeometry(1.7, 0.18, 0.1), M.chrome, 0, 0.55, 2.16);
-    add(new THREE.BoxGeometry(1.7, 0.18, 0.1), M.chrome, 0, 0.55, -2.16);
-    for (const sx of [-0.85, 0.85]) {
-      add(new THREE.BoxGeometry(0.3, 0.12, 0.02), new THREE.MeshStandardMaterial({ emissive: 0xfff1c0, emissiveIntensity: 2, color: 0xffffff }), sx * 0.8, 0.72, 2.16);
-      for (const sz of [-1.35, 1.35]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.26, 20), rubber);
-        wheel.rotation.z = Math.PI / 2; wheel.position.set(sx, 0.34, sz); g.add(wheel);
-        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.28, 12), M.chrome);
-        rim.rotation.z = Math.PI / 2; rim.position.set(sx, 0.34, sz); g.add(rim);
+    const glass = new THREE.MeshStandardMaterial({ color: 0x102333, roughness: 0.115, metalness: 0.52 });
+    const add = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) =>
+      deco(geo, mat, trs(cx + x, y, cz + z, rx, ry, rz));
+    const trim = (mat, x, y, z, w, h, d, ry = 0) =>
+      add(beveledBoxGeo(w, h, d, 0.022), mat, x, y, z, 0, ry);
+
+    // Loft the bodywork through horizontal sections [height, half-width, tail, nose, corner radius].
+    function shell(mat, rows) {
+      const pos = [], index = [], n = 24;
+      for (const [y, w, tail, nose, r] of rows) {
+        for (let i = 0; i < n; i++) {
+          const a = (Math.floor(i / 6) + (i % 6) / 5) * Math.PI / 2;
+          const x = i < 6 || i >= 18 ? w - r : r - w;
+          const z = i < 12 ? nose - r : tail + r;
+          pos.push(x + r * Math.cos(a), y, z + r * Math.sin(a));
+        }
+      }
+      const top = pos.length / 3 - n;
+      for (let i = 0; i < top; i++) {
+        const j = (i + 1) % n ? i + 1 : i + 1 - n;
+        index.push(i, i + n, j, j, i + n, j + n);
+      }
+      for (let i = 1; i < n - 1; i++) index.push(0, i, i + 1, top, top + i + 1, top + i);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(index);
+      geo.computeVertexNormals();
+      add(geo, mat);
+    }
+    shell(carPaint, [
+      [0.17, 0.8, -2.04, 2.08, 0.31], [0.24, 0.885, -2.12, 2.145, 0.28],
+      [0.35, 0.878, -2.14, 2.13, 0.27], [0.62, 0.89, -2.15, 2.15, 0.31],
+      [0.7, 0.9, -2.145, 2.12, 0.31], [0.78, 0.89, -2.125, 2.04, 0.33],
+      [0.851, 0.856, -2.09, 1.64, 0.29], [0.898, 0.815, -2.06, 1.035, 0.24],
+      [0.926, 0.778, -1.58, 0.9, 0.24],
+    ]);
+    const sill = [0.918, 0.788, -1.5, 0.96, 0.26], crown = [1.383, 0.654, -0.91, 0.205, 0.209];
+    shell(glass, [sill, [1.18, 0.72, -1.196, 0.553, 0.243], crown]);
+    shell(carPaint, [[1.379, 0.66, -0.924, 0.221, 0.215], [1.427, 0.608, -0.84, 0.16, 0.235],
+      [1.459, 0.515, -0.68, 0.055, 0.25]]);
+    for (const s of [-1, 1]) {
+      // Swept pillars and window seals follow the taper of the windscreen.
+      for (const rear of [true, false]) {
+        const path = [sill, crown].map(([y, w, tail, nose, r]) =>
+          new THREE.Vector3(s * (w - 0.31 * r), y - 0.012, rear ? tail + 0.365 * r : nose - 0.346 * r));
+        add(new THREE.TubeGeometry(new THREE.LineCurve3(...path), 1, rear ? 0.049 : 0.035, 8), carPaint);
+      }
+      add(boxGeo(0.018, 0.481, 0.095), M.blackPlastic, s * 0.726, 1.15, -0.28, 0, 0, s * 0.28);
+      trim(M.chrome, s * 0.796, 0.925, -0.27, 0.012, 0.015, 1.946);
+      trim(M.blackPlastic, s * 0.845, 0.966, 0.608, 0.144, 0.036, 0.06);
+      trim(carPaint, s * 0.919, 1.009, 0.643, 0.183, 0.085, 0.119, s * 0.28);
+      trim(M.chrome, s * 0.92, 1.01, 0.583, 0.15, 0.055, 0.007, s * 0.28);
+      for (const [top, base] of [[-1.255, -0.84], [-0.235, -0.22], [0.756, 0.894]]) {
+        const seam = [[0.799, 0.916], [0.859, 0.851], [0.894, 0.78], [0.902, 0.7], [0.893, 0.62], [0.879, 0.35], [0.888, 0.25]]
+          .map(([x, y]) => new THREE.Vector3(s * x, y, THREE.MathUtils.lerp(base, top, THREE.MathUtils.smoothstep(y, 0.43, 0.883))));
+        add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seam), 10, 0.003, 4), M.frame);
+      }
+      trim(M.frame, s * 0.887, 0.786, -0.335, 0.01, 0.025, 0.139);
+      trim(M.frame, s * 0.887, 0.786, -1.081, 0.01, 0.025, 0.139);
+      trim(M.blackPlastic, s * 0.877, 0.224, 0, 0.049, 0.074, 1.995);
+      trim(M.blackPlastic, s * 0.593, 0.655, 2.105, 0.472, 0.116, 0.137, s * 0.163);
+      trim(M.lightPanel, s * 0.593, 0.685, 2.172, 0.435, 0.024, 0.018, s * 0.163);
+      trim(M.red, s * 0.56, 0.752, -2.101, 0.525, 0.095, 0.109, -s * 0.162);
+      trim(M.blackPlastic, s * 0.712, 0.413, 2.09, 0.163, 0.239, 0.092, s * 0.36);
+      trim(M.chrome, s * 0.714, 0.331, 2.133, 0.135, 0.013, 0.018, s * 0.36);
+      trim(M.chrome, s * 0.601, 0.241, -2.109, 0.219, 0.085, 0.108);
+      trim(M.blackPlastic, s * 0.601, 0.241, -2.163, 0.186, 0.061, 0.018);
+      for (const z of [-1.35, 1.35]) {
+        const hub = (r, x, depth, mat) => add(new THREE.CylinderGeometry(r, r, depth, 24), mat, s * x, 0.339, z, 0, 0, Math.PI / 2);
+        add(new THREE.CylinderGeometry(0.369, 0.369, 0.023, 24), M.blackPlastic, s * 0.892, 0.37, z, 0, 0, Math.PI / 2);
+        hub(0.338, 0.825, 0.215, rubber);
+        hub(0.245, 0.933, 0.008, M.blackPlastic);
+        hub(0.186, 0.939, 0.005, M.darkMetal);
+        hub(0.053, 0.948, 0.019, M.chrome);
+        add(new THREE.TorusGeometry(0.245, 0.011, 4, 24), M.chrome, s * 0.938, 0.339, z, 0, Math.PI / 2);
+        for (let k = 0; k < 10; k++) {
+          const a = (k + (k % 2 ? 0.29 : -0.29)) * Math.PI / 5;
+          add(boxGeo(0.012, 0.218, 0.023), M.chrome, s * 0.946, 0.339 + 0.136 * Math.cos(a), z + 0.136 * Math.sin(a), a + 0.103);
+        }
       }
     }
-    stamp(g, cx, 0, cz);
+    trim(M.blackPlastic, 0, 0.387, 2.126, 1.182, 0.245, 0.062);
+    trim(M.blackPlastic, 0, 0.629, 2.138, 0.82, 0.123, 0.058);
+    for (let y = 0.31; y <= 0.49; y += 0.043) trim(M.frame, 0, y, 2.159, 1.14, 0.013, 0.01);
+    trim(M.red, 0, 0.763, -2.138, 0.673, 0.028, 0.041);
+    trim(M.blackPlastic, 0, 0.248, -2.11, 1.486, 0.143, 0.05);
+    trim(M.blackPlastic, 0, 0.41, -2.143, 0.517, 0.161, 0.023);
+    trim(M.whitePlastic, 0, 0.41, -2.152, 0.454, 0.116, 0.03);
     groundShadow(cx, cz, 1.75, 4.1);
     colliders.push({ x: cx, y: 0.47, z: cz, hx: 0.93, hy: 0.47, hz: 2.15 });
     colliders.push({ x: cx, y: 1.22, z: cz - 0.2, hx: 0.8, hy: 0.28, hz: 1.05 });
@@ -447,6 +655,13 @@ export function buildWorld(scene, quality) {
     groundShadow(x, z, 0.7, 0.7);
   }
   tires(-38.8, -26.8, 4); tires(-37.9, -26.8, 3); tires(-38.8, 26.8, 5); tires(-31, -9, 3);
+  for (const sign of [-1, 1]) {
+    trim(M.accentWall, sign * 39.83, 0.57, 0, 0.057, 0.92, 55.6);
+    trim(sign < 0 ? M.orangeTrim : M.blueTrim, sign * 39.83, 1.066, 0, 0.068, 0.072, 55.6);
+    for (const z of [-10, 10]) {
+      deco(planeGeo(3.4, 1.62), z < 0 ? M.notices : M.blueprint, trs(sign * 39.82, 2.07, z, 0, -sign * Math.PI / 2), false);
+    }
+  }
   solid(-39.4, 0, -12, 0.8, 1.05, 1.6, M.red);
   for (let d = 0; d < 5; d++) solid(-39.0, 0.15 + d * 0.18, -12, 0.02, 0.02, 1.2, M.chrome, { collide: false });
   solid(-33, 0, -20, 1.4, 0.14, 1.2, M.wood);
@@ -500,8 +715,22 @@ export function buildWorld(scene, quality) {
   prop('plant', 39.3, 0, -26.9, 0, 6);
 
   /* ---------- ceiling lights ---------- */
-  const xs = [-36, -31, -26, -20, -15, -10, -3, 3, 10, 15, 20, 26, 31, 36];
-  const zs = [-25, -20, -10, -4, 4, 10, 20, 25];
+  // Two recessed linear lights mark the main aisle. Slim walnut ceiling
+  // baffles hang above the conference table and the reception counter.
+  for (const side of [-1, 1]) {
+    trim(M.frame, 0, 3.328, side * 2.3, 55.7, 0.13, 0.46);
+    trim(M.lightPanel, 0, 3.258, side * 2.3, 55.7, 0.012, 0.084);
+    for (const x of [-25, -20, -15, -10, -5, 0, 5, 10, 15, 20, 25]) trim(M.frame, x, 3.251, side * 2.3, 0.15, 0.017, 0.15);
+  }
+  for (const cx of [-15, 0]) {
+    const width = cx === 0 ? 6.5 : 9.5;
+    trim(M.darkMetal, cx, 3.365, -21.5, width, 0.06, 2.35);
+    for (let i = -6; i <= 6; i++) {
+      const luminous = Math.abs(i) === 4;
+      trim(luminous ? M.lightPanel : M.wood, cx, 3.24, -21.5 + i * 0.18, width, luminous ? 0.11 : 0.215, 0.08);
+    }
+  }
+
   for (const x of xs) for (const z of zs) {
     deco(boxGeo(1.3, 0.075, 0.68), M.frame, trs(x, WALL_H - 0.045, z), false);
     deco(boxGeo(1.23, 0.025, 0.61), M.whitePlastic, trs(x, WALL_H - 0.088, z), false);
@@ -538,7 +767,29 @@ export function buildWorld(scene, quality) {
       m.renderOrder = 1;
       continue;
     }
-    if (m.material === M.ceiling || m.material === M.lightPanel) continue;
+    const p = m.geometry.attributes.position;
+    if (m.material.lightMap) {
+      const uv1 = new THREE.BufferAttribute(new Float32Array(p.count * 2), 2);
+      for (let i = 0; i < p.count; i++) uv1.setXY(i, 0.5 + p.getX(i) / W, 0.5 - p.getZ(i) / D);
+      m.geometry.setAttribute('uv1', uv1);
+    }
+    if (m.material === M.drywall) {
+      m.material = m.material.clone();
+      m.material.vertexColors = true;
+      const tint = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3);
+      const { smoothstep } = THREE.MathUtils;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i), x = p.getX(i), z = p.getZ(i);
+        const distance = Math.min(y, WALL_H - y);
+        const edge = 0.52 + 0.48 * smoothstep(distance, 0, 0.78);
+        const daylight = smoothstep(Math.abs(z), 19, 28);
+        const rhythm = 1 + 0.21 * Math.cos((x + z) * Math.PI / 2.8);
+        const light = edge * (0.63 + 0.78 * smoothstep(y, 0, 2.7)) * rhythm;
+        tint.setXYZ(i, light + daylight * 0.36, light + daylight * 0.58, light + daylight * 0.87);
+      }
+      m.geometry.setAttribute('color', tint);
+    }
+    if (m.material === ceiling || m.material === M.lightPanel) continue;
     m.layers.enable(2);
   }
   root.traverse(o => {
@@ -557,9 +808,9 @@ export const SPAWNS = {
 
 function addLights(scene, quality) {
   const lights = [];
-  scene.add(new THREE.HemisphereLight(0xc9dce8, 0x514b3e, 0.78));
+  scene.add(new THREE.HemisphereLight(0xc4def5, 0x605f63, 0.89));
 
-  const sun = new THREE.DirectionalLight(0xffe5bd, quality.shadows ? 3.4 : 0.85);
+  const sun = new THREE.DirectionalLight(0xffe3b6, quality.shadows ? 4.1 : 0.68);
   sun.position.set(28, 26, 60);
   sun.target.position.set(0, 0, 0);
   scene.add(sun, sun.target);
@@ -573,7 +824,7 @@ function addLights(scene, quality) {
 
   // Soft overhead key light: the ceiling is excluded from its shadow pass (layer 2 only),
   // so furniture gets grounded contact shadows as if lit by the ceiling panels.
-  const overhead = new THREE.DirectionalLight(0xf3eddc, quality.shadows ? 1.65 : 1.95);
+  const overhead = new THREE.DirectionalLight(0xf0f6ff, quality.shadows ? 1.48 : 1.65);
   overhead.position.set(6, 40, 9);
   overhead.target.position.set(0, 0, 0);
   scene.add(overhead, overhead.target);

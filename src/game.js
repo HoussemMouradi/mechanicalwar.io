@@ -9,7 +9,7 @@ import {
 import { buildWorld, WALL_H } from './world.js';
 import { CharacterRig } from './characters.js';
 import { buildWeapon, buildViewmodel } from './weapons.js';
-import { buildPropMesh, compactProp, stepProp } from './props.js';
+import { buildPropMesh, compactProp, PropInstances, stepProp } from './props.js';
 import { Effects } from './fx.js';
 import { audio } from './audio.js';
 import { Hud, weaponLabel } from './hud.js';
@@ -106,6 +106,8 @@ export class Game {
     setAnisotropy(Math.min(q.anisotropy, this.renderer.capabilities.getMaxAnisotropy()));
 
     this.scene = new THREE.Scene();
+    this.propInstances = new PropInstances();
+    this.scene.add(this.propInstances);
     this.scene.background = new THREE.Color(0x9cb8d0);
     this.environmentTarget = createOfficeEnvironment(this.renderer);
     this.envMap = this.environmentTarget.texture;
@@ -118,14 +120,24 @@ export class Game {
     this.viewScene = new THREE.Scene();
     this.viewScene.environment = this.envMap;
     this.viewCamera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.01, 10);
-    this.viewScene.add(new THREE.HemisphereLight(0xf2f5ff, 0x3a3632, 1.1));
-    const key = new THREE.DirectionalLight(0xfff4e6, 2.2);
-    key.position.set(0.6, 1, 0.4);
-    this.viewScene.add(key);
-    const rim = new THREE.DirectionalLight(0x9cc3ff, 0.8);
-    rim.position.set(-1, 0.3, -0.6);
+    this.viewScene.add(new THREE.HemisphereLight(0xe0edf8, 0x534035, 0.66));
+    const key = new THREE.DirectionalLight(0xfff4e6, 2.08);
+    key.target.position.set(0.12, -0.14, -0.49);
+    key.position.set(-0.62, 1.2, 0.12);
+    // Keep the viewmodel's shadows independent from the much larger office.
+    // Its own camera is fixed, so this tight frustum also works during reloads.
+    if (q.shadows) {
+      key.castShadow = true;
+      const size = q.post ? 1024 : 512;
+      key.shadow.mapSize.set(size, size);
+      Object.assign(key.shadow.camera, { left: -0.74, right: 0.74, top: 0.74, bottom: -0.74, near: 0.2, far: 3 });
+      key.shadow.bias = -0.00024;
+      key.shadow.normalBias = 0.0012;
+    }
+    this.viewScene.add(key, key.target);
+    const rim = new THREE.DirectionalLight(0xb7dbff, 2.55);
+    rim.position.set(0.3, 0.45, -1);
     this.viewScene.add(rim);
-
     // HDR/AO needs renderable half floats. Older/mobile GPUs retain the direct
     // renderer, materials and native AA rather than failing to enter a match.
     if (q.post && this.renderer.capabilities.isWebGL2 && this.renderer.extensions.has('EXT_color_buffer_float')) {
@@ -214,7 +226,7 @@ export class Game {
     this.remotes.clear();
     for (const g of this.guns.values()) this.scene.remove(g.mesh);
     this.guns.clear();
-    for (const p of this.props.values()) this.scene.remove(p.mesh);
+    this.propInstances.reset();
     this.props.clear();
     this.clearSupplies();
     if (this.me.inv.primary) this.me.inv.primary.gunId = null;
@@ -893,8 +905,7 @@ export class Game {
       seen.add(id);
       let p = this.props.get(id);
       if (!p) {
-        const mesh = compactProp(buildPropMesh(type, variant));
-        this.scene.add(mesh);
+        const mesh = buildPropMesh(type, variant);
         p = { id, type, variant, mesh, vx: 0, vy: 0, vz: 0, spin: 0, rx: 0, rz: 0 };
         this.props.set(id, p);
       }
@@ -903,7 +914,8 @@ export class Game {
       this.placeProp(p);
       if (state === 'held' && heldBy === this.me.id) this.takeProp(p);
     }
-    for (const [id, p] of this.props) if (!seen.has(id)) { this.scene.remove(p.mesh); this.props.delete(id); }
+    for (const id of this.props.keys()) if (!seen.has(id)) this.props.delete(id);
+    this.propInstances.rebuild(this.props);
   }
 
   placeProp(p) {
@@ -1536,6 +1548,7 @@ export class Game {
   }
 
   render() {
+    this.propInstances.update(this.camera, this.quality.shadows);
     if (this.composer) this.composer.render();
     else {
       this.renderer.clear();
@@ -1552,6 +1565,7 @@ export class Game {
     this.worker?.terminate();
     clearInterval(this.tickTimer);
     this.touch?.dispose();
+    this.propInstances?.reset();
     this.clearSupplies();
     document.exitPointerLock?.();
   }
