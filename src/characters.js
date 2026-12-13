@@ -1,40 +1,463 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { charById, TEAMS, PROPS } from './config.js';
 import { buildWeapon, GRIPS } from './weapons.js';
 import { buildPropMesh } from './props.js';
-import { compactChildren } from './geometry.js';
+import { beveledBoxGeo } from './geometry.js';
+import { buildHead } from './heads.js';
 
 const HIP_Y = 0.9;
-const std = (color, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const BLACK = 0x171c22, WEBBING = 0x313942, TRIM = 0x48515b, STITCH = 0x868480;
+const shade = (color, gain) => new THREE.Color(color).multiplyScalar(gain);
 
-function mesh(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = null) {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(x, y, z);
-  m.rotation.set(rx, ry, rz);
-  if (s) m.scale.set(...s);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  parent.add(m);
-  return m;
+// One tile of woven ripstop. Linear values modulate the cloth tint and surface
+// roughness together. UVs are in physical units so stitches stay the same size.
+function fabricMaterial() {
+  const n = 128, pixels = new Uint8Array(n * n * 4);
+  let seed = 381;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const lint = seed >>> 27;
+    const thread = ((y + x * 2) % 4 < 2 ? 11 : -11) + (x % 16 < 2 || y % 16 < 2 ? -24 : 0);
+    const wear = 6 * Math.sin(x * Math.PI / 16 + y * Math.PI / 32) + 5 * Math.cos(x * Math.PI / 8);
+    const v = Math.min(255, 213 + lint + thread + wear);
+    pixels.set([v, v, v, 255], (y * n + x) * 4);
+  }
+  const weave = new THREE.DataTexture(pixels, n, n);
+  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+  weave.generateMipmaps = true;
+  weave.minFilter = THREE.LinearMipmapLinearFilter;
+  weave.magFilter = THREE.LinearFilter;
+  weave.needsUpdate = true;
+  return new THREE.MeshStandardMaterial({
+    vertexColors: true, map: weave, roughnessMap: weave, roughness: 0.93,
+    bumpMap: weave, bumpScale: 0.0006,
+  });
 }
-const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-const C = (r, len) => new THREE.CapsuleGeometry(r, len, 4, 10);
-const S = (r, ws = 16, hs = 12) => new THREE.SphereGeometry(r, ws, hs);
 
-function limbChain(parent, upperMat, lowerMat, endMat, x, y, upperLen, lowerLen, radius, endGeo) {
-  const upper = new THREE.Group();
-  upper.position.set(x, y, 0);
-  parent.add(upper);
-  mesh(upper, C(radius, upperLen - radius), upperMat, 0, -upperLen / 2, 0);
-  const lower = new THREE.Group();
-  lower.position.y = -upperLen;
-  upper.add(lower);
-  mesh(lower, C(radius * 0.9, lowerLen - radius), lowerMat, 0, -lowerLen / 2, 0);
-  const end = new THREE.Group();
-  end.position.y = -lowerLen;
-  lower.add(end);
-  if (endGeo) endGeo(end);
-  return { upper, lower, end, upperLen, lowerLen };
+const fabric = fabricMaterial();
+const leather = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, roughnessMap: fabric.map });
+const hardware = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.78 });
+const TILE = 0.128;
+const panelShapes = new Map();
+const signedPower = (n, exponent) => Math.sign(n) * Math.pow(Math.abs(n), exponent);
+
+// Join a stack of elliptical sections into a tailored surface. Each row is
+// [height, half width, half depth, fore/aft offset, shade, slope across fold].
+// A smaller exponent squares off padded sections while keeping rounded corners.
+function shaped(rows, exponent = 1, sides = 12) {
+  const pos = [], uv = [], tones = [], indices = [];
+  const stride = sides + 1;
+  const repeats = Math.ceil(2 * Math.PI * Math.max(...rows.map(row => row[1])) / TILE);
+  for (let i = 0; i < rows.length; i++) {
+    const [y, w, d, z = 0, tone = 1, fold = 0] = rows[i];
+    for (let j = 0; j <= sides; j++) {
+      const a = j / sides * 2 * Math.PI;
+      const tilt = fold * (0.8 * Math.sin(a) + 0.2 * Math.cos(3 * a));
+      const ripple = fold * 0.2 * Math.sin(a * 4 + i * 2.3);
+      pos.push((w + ripple) * signedPower(Math.sin(a), exponent), y + tilt,
+        z + (d + ripple) * signedPower(Math.cos(a), exponent));
+      uv.push(j / sides * repeats, (y + tilt) / TILE);
+      tones.push(tone, tone, tone);
+      if (i && j) {
+        const k = i * stride + j;
+        indices.push(k - stride - 1, k - stride, k - 1, k - 1, k - stride, k);
+      }
+    }
+  }
+  const last = (rows.length - 1) * stride;
+  for (let i = 1; i + 1 < sides; i++) indices.push(0, i + 1, i, last, last + i, last + i + 1);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  // The duplicated vertex closing each texture seam shares one smooth normal.
+  const normal = geo.attributes.normal, a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i <= last; i += stride) {
+    a.fromBufferAttribute(normal, i).add(b.fromBufferAttribute(normal, i + sides)).normalize();
+    normal.setXYZ(i, a.x, a.y, a.z);
+    normal.setXYZ(i + sides, a.x, a.y, a.z);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(tones, 3));
+  return geo;
+}
+
+// Batch the seams, panels and differently dyed fabrics of each animated joint
+// together. Only parts with a different surface response need another draw.
+class Garment {
+  constructor() { this.pieces = []; }
+
+  add(geo, tint, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+    const color = new THREE.Color(tint);
+    const n = geo.attributes.position.count;
+    const rgb = geo.attributes.color || new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+    for (let i = 0; i < n; i++) {
+      const tone = geo.attributes.color ? rgb.getX(i) : 1;
+      rgb.setXYZ(i, color.r * tone, color.g * tone, color.b * tone);
+    }
+    geo.setAttribute('color', rgb);
+    if (rx || ry || rz) geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)));
+    geo.translate(x, y, z);
+    this.pieces.push(geo);
+  }
+
+  panel(tint, w, h, d, ...pose) {
+    // Garments repeat the same few panel sizes. Keep the source untransformed.
+    const key = [w, h, d].join(',');
+    if (!panelShapes.has(key)) panelShapes.set(key, beveledBoxGeo(w, h, d, 0.006, TILE));
+    this.add(panelShapes.get(key).clone(), tint, ...pose);
+  }
+
+  cord(tint, radius, points) {
+    const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+    this.add(new THREE.TubeGeometry(curve, points.length * 2, radius, 5), tint);
+  }
+
+  fit(parent, material = fabric) {
+    const mesh = new THREE.Mesh(mergeGeometries(this.pieces), material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    parent.add(mesh);
+  }
+}
+
+function joint(parent, name, x, y, z = 0) {
+  const group = new THREE.Group();
+  group.name = name;
+  group.position.set(x, y, z);
+  parent.add(group);
+  return group;
+}
+
+function leg(hips, side, c) {
+  const name = side > 0 ? 'legR' : 'legL';
+  const upper = joint(hips, name, side * 0.098, -0.02);
+  const lower = joint(upper, name + 'Lower', 0, -0.43);
+  const foot = joint(lower, name + 'End', 0, -0.43);
+  const thigh = new Garment(), shin = new Garment(), boot = new Garment();
+  const shorts = c.id === 'it', canvas = shade(c.pants, 0.72);
+  thigh.add(shaped([
+    [-0.456, 0.062, 0.07, -0.004, 0.52], [-0.423, 0.075, 0.084, -0.007, 0.82],
+    [-0.39, 0.08, 0.078, 0, 0.7, -0.011], [-0.368, 0.071, 0.076, 0, 0.5, 0.005],
+    [-0.337, 0.086, 0.087, 0, 1, 0.017], [-0.303, 0.08, 0.086, 0, 0.82, -0.008],
+    [-0.245, 0.088, 0.09, -0.004, 1, -0.02], [-0.184, 0.088, 0.098, 0.002, 0.76, 0.013],
+    [-0.137, 0.095, 0.109, 0.002, 1.06, -0.012], [-0.117, 0.089, 0.104, 0.004, 0.77, -0.018],
+    [-0.101, 0.092, 0.109, 0.003, 1.1, -0.014],
+    [-0.06, 0.097, 0.119, 0.002, 0.88, 0.014], [0.031, 0.092, 0.112, 0.006, 0.65],
+  ]), c.pants);
+  // Gusseted cargo pocket, rolled flap and a small woven pull tab.
+  thigh.panel(canvas, 0.04, 0.156, 0.119, side * 0.084, -0.217, -0.005, -0.12, 0, -0.08 * side);
+  thigh.panel(c.pants, 0.022, 0.05, 0.124, side * 0.103, -0.165, -0.013, -0.12);
+  thigh.panel(BLACK, 0.009, 0.047, 0.021, side * 0.115, -0.18, -0.037, -0.12);
+  thigh.panel(shade(canvas, 0.8), 0.01, 0.065, 0.03, side * 0.102, -0.24, -0.006, -0.12);
+  thigh.fit(upper);
+
+  if (shorts) {
+    shin.add(shaped([[-0.35, 0.04, 0.045], [-0.25, 0.051, 0.056, 0.012],
+      [-0.154, 0.067, 0.072, 0.018], [-0.06, 0.061, 0.071, 0.004], [0.03, 0.064, 0.066]]), c.skin);
+    shin.add(shaped([[-0.36, 0.039, 0.046], [-0.23, 0.056, 0.064, 0.014],
+      [-0.22, 0.059, 0.065, 0.014]]), WEBBING);
+  } else {
+    shin.add(shaped([
+      [-0.365, 0.042, 0.043, 0, 0.48], [-0.318, 0.048, 0.051, 0.005, 0.65],
+      [-0.297, 0.059, 0.063, 0.005, 0.56, 0.005], [-0.284, 0.071, 0.073, 0.008, 1.12, -0.005],
+      [-0.26, 0.058, 0.062, 0.01, 0.66, -0.015], [-0.237, 0.074, 0.075, 0.012, 1.12, -0.008], [-0.16, 0.078, 0.086, 0.014],
+      [-0.096, 0.075, 0.081, 0.008, 0.8, 0.012], [-0.074, 0.084, 0.088, 0.002, 1.07, -0.009],
+      [-0.045, 0.071, 0.076, 0, 0.66, 0.009], [0.019, 0.069, 0.073, 0, 0.62],
+    ]), c.pants);
+    shin.add(shaped([[-0.123, 0.079, 0.086, 0.011], [-0.094, 0.079, 0.086, 0.009]]), BLACK);
+    shin.add(shaped([[-0.115, 0.041, 0.009], [-0.087, 0.059, 0.021],
+      [-0.014, 0.065, 0.026], [0.031, 0.05, 0.011]], 0.73), WEBBING, 0, 0, -0.077, -0.12);
+    shin.panel(TRIM, 0.064, 0.036, 0.012, 0, -0.035, -0.1, -0.12);
+  }
+  shin.fit(lower);
+
+  const sole = c.id === 'vape' ? 0x948f83 : 0x14181b;
+  boot.add(shaped([[-0.03, 0.063, 0.139, -0.057], [-0.011, 0.068, 0.146, -0.057],
+    [0.011, 0.066, 0.145, -0.055]], 0.62, 16), sole);
+  boot.add(shaped([[0.004, 0.064, 0.141, -0.055, 0.72], [0.043, 0.065, 0.14, -0.055],
+    [0.062, 0.061, 0.11, -0.03], [0.096, 0.058, 0.078, 0.004],
+    [0.122, 0.061, 0.067, 0.004], [0.134, 0.058, 0.064, 0.004, 0.55]], 0.7, 16), c.shoes);
+  for (let i = 0; i < 4; i++)
+    for (const s of [-1, 1])
+      boot.panel(TRIM, 0.067, 0.006, 0.006, 0, 0.056 + i * 0.013, -0.145 + i * 0.019, 0, -0.24 * s, 0.14 * s);
+  boot.add(shaped([[0.099, 0.059, 0.073, 0.006], [0.119, 0.064, 0.075, 0.005],
+    [0.138, 0.061, 0.07, 0.005]], 0.85), WEBBING);
+  boot.panel(WEBBING, 0.025, 0.065, 0.013, 0, 0.107, 0.07, -0.18);
+  boot.fit(foot, leather);
+}
+
+function arm(torso, side, shoulder, c, team) {
+  const name = side > 0 ? 'armR' : 'armL';
+  const upper = joint(torso, name, side * shoulder, 0.5);
+  const lower = joint(upper, name + 'Lower', 0, -0.31);
+  const hand = joint(lower, name + 'End', 0, -0.3);
+  const sleeve = new Garment(), forearm = new Garment(), glove = new Garment();
+
+  sleeve.add(shaped([
+    [-0.343, 0.049, 0.05, 0, 0.5], [-0.307, 0.067, 0.068, 0, 0.82, -0.006],
+    [-0.286, 0.061, 0.062, 0, 0.52, 0.009], [-0.263, 0.071, 0.07, 0, 1, -0.006],
+    [-0.242, 0.065, 0.065, 0, 0.74, -0.015], [-0.208, 0.072, 0.068, 0, 1, 0.009],
+    [-0.117, 0.074, 0.077], [-0.068, 0.075, 0.079, 0, 0.87, 0.014],
+    [-0.022, 0.087, 0.088], [0.017, 0.084, 0.081], [0.052, 0.065, 0.067], [0.07, 0.045, 0.048],
+    [0.078, 0.022, 0.027, 0, 0.93],
+  ]), c.sleeve);
+  sleeve.add(new THREE.SphereGeometry(0.063, 12, 8), shade(c.sleeve, 0.81), 0, -0.31);
+  sleeve.add(shaped([[-0.179, 0.076, 0.078], [-0.095, 0.078, 0.08]]), BLACK);
+  sleeve.add(shaped([[-0.166, 0.078, 0.08], [-0.108, 0.08, 0.082]]), team);
+  sleeve.add(shaped([[-0.103, 0.079, 0.081], [-0.099, 0.079, 0.081]]), STITCH);
+  // A short double stripe woven into the department band.
+  for (const dz of [-0.01, 0.01])
+    sleeve.panel(BLACK, 0.01, 0.045, 0.009, side * 0.079, -0.138, dz, -0.39);
+  sleeve.fit(upper);
+
+  if (c.id === 'it') {
+    forearm.add(shaped([[-0.3, 0.036, 0.034], [-0.19, 0.041, 0.042],
+      [-0.088, 0.055, 0.054, 0.005], [-0.053, 0.055, 0.053], [0.02, 0.052, 0.054]]), c.skin);
+  } else {
+    forearm.add(shaped([
+      [-0.26, 0.041, 0.043, 0, 0.7], [-0.232, 0.045, 0.046, 0, 0.82, 0.009],
+      [-0.208, 0.055, 0.056, 0, 1, -0.009], [-0.189, 0.047, 0.05, 0, 0.66, -0.006],
+      [-0.163, 0.054, 0.055, 0, 0.93, 0.015], [-0.09, 0.063, 0.063, 0, 1, -0.01],
+      [-0.052, 0.058, 0.062, 0, 0.67, 0.012], [-0.031, 0.064, 0.065, 0, 1, 0.004],
+      [0.016, 0.058, 0.059, 0, 0.51],
+    ]), c.sleeve);
+  }
+  forearm.add(shaped([[-0.317, 0.041, 0.041], [-0.27, 0.046, 0.046],
+    [-0.232, 0.049, 0.05]]), BLACK);
+  forearm.add(shaped([[-0.28, 0.047, 0.048], [-0.245, 0.05, 0.051]]), WEBBING);
+  forearm.panel(TRIM, 0.014, 0.028, 0.049, 0, -0.261, 0.047, 0, Math.PI / 2);
+  forearm.fit(lower);
+  if (side === 1 && c.id === 'sales') {
+    const watch = new Garment(), gold = 0xdaac55;
+    watch.add(shaped([[-0.27, 0.05, 0.051], [-0.244, 0.053, 0.054]]), gold);
+    watch.add(new THREE.CylinderGeometry(0.029, 0.029, 0.013, 20), gold, 0.052, -0.257, 0, 0, 0, -Math.PI / 2);
+    watch.add(new THREE.CylinderGeometry(0.024, 0.024, 0.005, 20), BLACK, 0.058, -0.257, 0, 0, 0, -Math.PI / 2);
+    watch.fit(lower, hardware);
+  }
+
+  glove.add(shaped([[-0.064, 0.038, 0.027], [-0.046, 0.049, 0.034],
+    [-0.013, 0.048, 0.04], [0.015, 0.039, 0.038]], 0.77), BLACK);
+  glove.panel(WEBBING, 0.067, 0.034, 0.013, 0, -0.02, 0.034);
+  for (let i = -1; i <= 1; i++)
+    glove.panel(TRIM, 0.011, 0.018, 0.005, i * 0.017, -0.021, 0.042);
+  for (let i = 0; i < 4; i++) {
+    glove.add(shaped([[-0.022, 0.009, 0.012, -0.01], [-0.01, 0.011, 0.021],
+      [0.009, 0.011, 0.016, 0.009], [0.016, 0.009, 0.01, 0.011]], 0.78, 8),
+      WEBBING, (i - 1.5) * side * 0.021, -0.057 + (i === 3 ? 0.01 : 0), -0.008, 0.46);
+  }
+  glove.add(new THREE.CapsuleGeometry(0.016, 0.034, 3, 8), WEBBING, -side * 0.039, -0.018, -0.027, 0.73, 0, side * 0.25);
+  glove.fit(hand, leather);
+}
+
+// Embroidered department panels remain readable from either side of the vest.
+const labels = new Map();
+function patch(torso, team, back = false, backpack = false) {
+  if (!labels.has(team)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#191f25';
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = '#86898b';
+    ctx.lineWidth = 3; ctx.setLineDash([7, 5]);
+    ctx.strokeRect(8, 8, 496, 144);
+    ctx.fillStyle = TEAMS[team]?.color || '#d8b979';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      const y = i * 32 + 37;
+      ctx.moveTo(33, y + 18); ctx.lineTo(78, y); ctx.lineTo(123, y + 18);
+      ctx.lineTo(123, y + 38); ctx.lineTo(78, y + 20); ctx.lineTo(33, y + 38);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f4f1e7';
+    ctx.font = '900 112px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(TEAMS[team]?.key || 'MW', 317, 120, 323);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    labels.set(team, new THREE.MeshStandardMaterial({ map, roughness: 0.85 }));
+  }
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.198, 0.062), labels.get(team));
+  mesh.rotation.y = back ? 0 : Math.PI;
+  if (backpack) mesh.position.set(0, 0.378, 0.306);
+  else mesh.position.set(0, 0.409, back ? 0.168 : -0.168);
+  mesh.receiveShadow = true;
+  torso.add(mesh);
+}
+
+function vest(torso, c, team, color, width) {
+  const vest = new Garment();
+  const trim = shade(color, 0.26);
+  const binding = shade(color, 0.62);
+  // Contoured underlayer, cummerbund and hem.
+  vest.add(shaped([[0.094, width - 0.023, 0.123], [0.124, width - 0.007, 0.136],
+    [0.19, width, 0.141], [0.36, width - 0.002, 0.141],
+    [0.47, width - 0.027, 0.136], [0.511, width - 0.058, 0.121]], 0.63, 20), BLACK);
+  vest.add(shaped([[0.124, width - 0.004, 0.144], [0.162, width + 0.006, 0.151],
+    [0.335, width + 0.003, 0.154], [0.451, width - 0.02, 0.148],
+    [0.497, width - 0.053, 0.136]], 0.62, 20), shade(color, 0.48));
+  vest.add(shaped([[0.151, width + 0.008, 0.154], [0.185, width + 0.009, 0.154]], 0.62, 20), trim);
+
+  for (const side of [-1, 1]) {
+    // The strap travels over the shoulder, beneath a buckle and down the back.
+    const x = side * 0.127;
+    vest.panel(BLACK, 0.066, 0.051, 0.213, x, 0.565, 0);
+    vest.panel(color, 0.046, 0.05, 0.193, x, 0.57, 0);
+    for (const face of [-1, 1]) {
+      vest.panel(WEBBING, 0.066, 0.173, 0.044, x, 0.503, face * 0.121, -face * 0.4);
+      vest.panel(binding, 0.046, 0.14, 0.013, x, 0.504, face * 0.144, -face * 0.4);
+      vest.panel(BLACK, 0.062, 0.048, 0.02, x, 0.503, face * 0.152, -face * 0.4);
+      vest.panel(TRIM, 0.045, 0.017, 0.008, x, 0.503, face * 0.163, -face * 0.4);
+      for (const dx of [-0.017, 0.017])
+        vest.panel(trim, 0.003, 0.133, 0.004, x + dx, 0.505, face * 0.15, -face * 0.4);
+    }
+
+    vest.panel(WEBBING, 0.02, 0.096, 0.133, side * (width + 0.003), 0.212, 0);
+    for (const i of [-1, 1]) vest.panel(trim, 0.028, 0.019, 0.151, side * (width + 0.003), 0.212 + i * 0.026, 0);
+
+    // Front and back ID plates, backed by stitched webbing.
+    vest.panel(trim, 0.252, 0.099, 0.034, 0, 0.409, side * 0.139);
+    vest.panel(BLACK, 0.209, 0.073, 0.018, 0, 0.409, side * 0.158);
+    for (let i = 0; i < 3; i++) {
+      const y = 0.34 - i * 0.052;
+      vest.panel(trim, 0.306, 0.03, 0.025, 0, y, side * 0.147);
+      for (const x of [-0.113, -0.057, 0, 0.057, 0.113])
+        vest.panel(color, 0.047, 0.028, 0.006, x, y, side * 0.16);
+    }
+  }
+  patch(torso, team);
+  patch(torso, team, true, c.id === 'intern');
+
+  for (const i of [-1, 0, 1]) {
+    const x = i * 0.102, z = Math.abs(i) * 0.01;
+    vest.add(shaped([[0.16, 0.041, 0.026], [0.174, 0.05, 0.037, 0, 0.74],
+      [0.289, 0.05, 0.037], [0.302, 0.041, 0.032, 0, 0.72]], 0.45), WEBBING, x, 0, z - 0.179);
+    vest.panel(TRIM, 0.097, 0.055, 0.022, x, 0.279, z - 0.212);
+    vest.panel(WEBBING, 0.088, 0.004, 0.004, x, 0.26, z - 0.224);
+    vest.panel(BLACK, 0.025, 0.093, 0.011, x, 0.244, z - 0.22);
+    vest.panel(trim, 0.022, 0.014, 0.008, x, 0.207, z - 0.227);
+    vest.panel(binding, 0.022, 0.004, 0.008, x, 0.212, z - 0.228);
+  }
+  // Loop the radio cord into the left shoulder clip.
+  vest.panel(BLACK, 0.062, 0.101, 0.043, -0.143, 0.37, -0.161, -0.07, 0.27, -0.16);
+  for (let i = 0; i < 4; i++)
+    vest.panel(TRIM, 0.042, 0.005, 0.005, -0.145, 0.354 + i * 0.011, -0.183, 0, 0.27, -0.16);
+  vest.cord(BLACK, 0.006, [[-0.149, 0.408, -0.158], [-0.189, 0.468, -0.127],
+    [-0.166, 0.57, -0.065], [-0.124, 0.599, -0.019], [-0.1, 0.589, 0.078], [-0.127, 0.493, 0.131]]);
+  vest.fit(torso);
+}
+
+// Model the shirt collar separately so the visible neck flares toward the
+// shoulders and stays shaded beneath the chin as the head turns.
+function collar(top, c) {
+  const dress = c.id === 'manager' || c.id === 'sales';
+  const neck = shaped([[0.591, 0.094, 0.084, 0.012, 0.48], [0.63, 0.075, 0.068, 0.009, 0.6],
+    [0.657, 0.065, 0.064, 0.008, 0.68], [0.686, 0.058, 0.06, 0.007, 0.49],
+    [0.721, 0.061, 0.059, 0.006, 0.44], [0.753, 0.054, 0.051, 0, 0.4]], 1, 24);
+  const pos = neck.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const a = Math.abs(pos.getX(i)) - 0.03 - (pos.getY(i) - 0.63) * 0.32;
+    if (pos.getZ(i) < 0) pos.setZ(i, pos.getZ(i) - Math.exp(-8000 * a * a) * 0.005);
+  }
+  neck.computeVertexNormals();
+  top.add(neck, c.skin);
+  const lapel = shaped([[0.568, 0.109, 0.097, 0, 0.58], [0.607, 0.103, 0.092, 0, 0.85],
+    [0.632, 0.093, 0.086, 0.004, 1], [0.641, 0.094, 0.088, 0.005, 0.73],
+    [0.649, 0.088, 0.083, 0.006, 0.88], [0.647, 0.075, 0.068, 0.006, 0.53]], 1, 24);
+  const p = lapel.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const dip = Math.pow(Math.max(0, -p.getZ(i) * 11), 3) * (dress ? 0.039 : 0.023);
+    p.setY(i, p.getY(i) - dip);
+  }
+  lapel.computeVertexNormals();
+  top.add(lapel, shade(c.shirt, dress ? 0.85 : 0.62));
+}
+
+function uniform(torso, c, color, width) {
+  const top = new Garment();
+  top.add(shaped([[0, width - 0.018, 0.113], [0.054, width - 0.01, 0.12],
+    [0.09, width - 0.009, 0.121, 0, 0.75, -0.01], [0.128, width - 0.006, 0.123, 0, 0.7, 0.009],
+    [0.377, width - 0.009, 0.128], [0.477, width + 0.01, 0.122],
+    [0.528, width + 0.035, 0.106], [0.573, width - 0.002, 0.104], [0.599, width - 0.053, 0.094],
+    [0.623, 0.086, 0.082, 0.007, 0.76]], 0.81, 16), c.shirt);
+  collar(top, c);
+  if (c.id === 'manager' || c.id === 'sales') {
+    for (const s of [-1, 1])
+      top.panel(c.shirt, 0.051, 0.09, 0.018, s * 0.056, 0.584, -0.096, 0.53, -s * 0.39, s * 0.47);
+    const tie = c.id === 'manager' ? 0x9d2233 : 0x0d1d34;
+    top.panel(tie, 0.032, 0.108, 0.02, 0, 0.53, -0.129, 0.42);
+    top.panel(tie, 0.034, 0.034, 0.025, 0, 0.584, -0.108, 0.4, 0, Math.PI / 4);
+  } else if (c.id === 'vape') {
+    top.add(shaped([[0.436, 0.096, 0.056, 0.155], [0.497, 0.141, 0.081, 0.132],
+      [0.587, 0.143, 0.121, 0.058], [0.636, 0.112, 0.11, 0.035]], 0.79), c.shirt);
+    for (const s of [-1, 1])
+      top.cord(0xb1aea4, 0.003, [[s * 0.056, 0.591, -0.083], [s * 0.074, 0.496, -0.148], [s * 0.095, 0.406, -0.174]]);
+  } else if (c.id === 'intern') {
+    top.add(shaped([[0.099, 0.115, 0.051], [0.132, 0.147, 0.082],
+      [0.373, 0.151, 0.089], [0.448, 0.116, 0.066], [0.466, 0.082, 0.041]], 0.65), 0x18376a, 0, 0, 0.206);
+    top.panel(BLACK, 0.214, 0.077, 0.046, 0, 0.378, 0.282);
+    top.panel(0x275187, 0.241, 0.162, 0.049, 0, 0.237, 0.297);
+    top.panel(BLACK, 0.222, 0.013, 0.017, 0, 0.291, 0.319);
+    top.panel(color, 0.149, 0.027, 0.01, 0, 0.204, 0.32);
+    top.cord(0x254899, 0.005, [[-0.065, 0.609, -0.072], [-0.109, 0.466, -0.176],
+      [-0.072, 0.329, -0.194], [0.081, 0.478, -0.163], [0.064, 0.609, -0.075]]);
+    top.panel(0xf0ece1, 0.064, 0.09, 0.01, -0.073, 0.289, -0.238, 0, 0, -0.16);
+    top.panel(0x1a3a6a, 0.062, 0.026, 0.008, -0.068, 0.315, -0.242, 0, 0, -0.16);
+  } else if (c.id === 'coffee') {
+    top.add(new THREE.CylinderGeometry(0.039, 0.029, 0.115, 16), 0xe8d8bb, -0.186, 0.2, -0.14);
+    top.add(new THREE.CylinderGeometry(0.041, 0.042, 0.014, 16), BLACK, -0.186, 0.261, -0.14);
+    top.add(new THREE.CylinderGeometry(0.038, 0.035, 0.046, 16), 0x8e4f27, -0.186, 0.201, -0.14);
+  }
+  top.fit(torso);
+}
+
+function makeBody(c, team) {
+  const color = TEAMS[team]?.hex ?? 0xb5a280;
+  const width = c.id === 'manager' ? 0.208 : c.id === 'coffee' ? 0.173 : 0.191;
+  // Muted base textiles leave the saturated unit markings easy to pick out.
+  const dye = hex => new THREE.Color(hex).lerp(new THREE.Color(WEBBING), 0.32).multiplyScalar(0.78);
+  c = { ...c, sleeve: dye(c.sleeve), shirt: dye(c.shirt), pants: dye(c.pants) };
+  const body = new THREE.Group();
+  const hips = joint(body, 'hips', 0, HIP_Y);
+  const trousers = new Garment();
+  trousers.add(shaped([[-0.086, 0.148, 0.092, 0.02, 0.55], [-0.042, 0.185, 0.12, 0.016],
+    [0.026, 0.19, 0.133, 0.011], [0.096, 0.174, 0.12, 0, 0.73]], 0.82, 16), c.pants);
+  trousers.add(shaped([[0.061, 0.195, 0.142], [0.115, 0.189, 0.139]], 0.77, 16), BLACK);
+  trousers.panel(TRIM, 0.092, 0.055, 0.022, 0, 0.088, -0.142);
+  trousers.panel(BLACK, 0.068, 0.029, 0.012, 0, 0.088, -0.153);
+  for (const s of [-1, 1]) {
+    trousers.panel(WEBBING, 0.054, 0.102, 0.081, s * 0.179, 0.071, -0.058, 0, s * 0.51);
+    trousers.panel(TRIM, 0.022, 0.036, 0.085, s * 0.199, 0.09, -0.071, 0, s * 0.51);
+  }
+  trousers.panel(shade(c.pants, 0.65), 0.016, 0.098, 0.012, -0.01, 0.005, -0.119, -0.15);
+  trousers.fit(hips);
+  const torso = joint(hips, 'torso', 0, 0.08);
+  uniform(torso, c, color, width);
+  vest(torso, c, team, color, width);
+  for (const s of [-1, 1]) {
+    leg(hips, s, c);
+    arm(torso, s, width + 0.025, c, color);
+  }
+  return body;
+}
+
+// Cache only immutable clothing meshes. Every player has independent joint
+// transforms, inventory attachments and animation state, even on the same team.
+const outfits = new Map();
+function outfit(c, team) {
+  const department = TEAMS[team]?.id || 0;
+  const key = c.id + department;
+  if (!outfits.has(key)) outfits.set(key, makeBody(c, department));
+  return outfits.get(key).clone();
+}
+
+function chain(body, name) {
+  const upper = body.getObjectByName(name);
+  const lower = upper.getObjectByName(name + 'Lower');
+  const end = lower.getObjectByName(name + 'End');
+  return { upper, lower, end, upperLen: -lower.position.y, lowerLen: -end.position.y };
 }
 
 const _d = new THREE.Vector3(), _q = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3(),
@@ -65,170 +488,48 @@ function reach(chain, target, pole, handOffset = 0.02) {
 
 const POLE_R = new THREE.Vector3(0.7, -1, 0.25), POLE_L = new THREE.Vector3(-0.7, -1, 0.25);
 
-function glasses(head, frameMat, lensMat, dark = false) {
-  const g = new THREE.Group();
-  g.position.set(0, 0.02, -0.118);
-  head.add(g);
-  for (const sx of [-0.045, 0.045]) {
-    if (dark) mesh(g, B(0.07, 0.035, 0.01), lensMat, sx, 0, 0);
-    else {
-      mesh(g, new THREE.TorusGeometry(0.028, 0.004, 6, 18), frameMat, sx, 0, 0);
-      mesh(g, new THREE.CircleGeometry(0.026, 16), lensMat, sx, 0, 0.001, 0, Math.PI);
-    }
+// A small soft contact shadow grounds remote players on all presets. It
+// stays with the feet, disappears in the air and inherits smoke visibility.
+let shadowTemplate;
+function footShadow() {
+  if (!shadowTemplate) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    const falloff = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    falloff.addColorStop(0, '#07101cb0');
+    falloff.addColorStop(0.5, '#07101c62');
+    falloff.addColorStop(1, '#07101c00');
+    ctx.fillStyle = falloff;
+    ctx.fillRect(0, 0, 64, 64);
+    shadowTemplate = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.78), new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false, toneMapped: false,
+    }));
+    shadowTemplate.rotation.x = -Math.PI / 2;
+    shadowTemplate.position.y = 0.014;
   }
-  mesh(g, B(0.03, 0.005, 0.006), frameMat, 0, 0.005, 0);
-  for (const sx of [-0.08, 0.08]) mesh(g, B(0.005, 0.005, 0.12), frameMat, sx, 0.005, 0.06);
-  return g;
-}
-
-function buildHead(head, c, skin, def) {
-  const hairDark = std(0x2b1d14, 0.7);
-  mesh(head, S(0.12, 20, 16), skin, 0, 0, 0, 0, 0, 0, [0.95, 1.08, 1]);
-  mesh(head, S(0.028, 8, 6), skin, -0.117, 0.0, 0, 0, 0, 0, [0.5, 1, 0.8]);
-  mesh(head, S(0.028, 8, 6), skin, 0.117, 0.0, 0, 0, 0, 0, [0.5, 1, 0.8]);
-  mesh(head, B(0.028, 0.045, 0.03), skin, 0, -0.01, -0.12);
-  const eyeW = std(0xf5f5f5, 0.3), eyeP = std(0x1a120c, 0.2);
-  for (const sx of [-0.042, 0.042]) {
-    mesh(head, S(0.016, 10, 8), eyeW, sx, 0.02, -0.103);
-    mesh(head, S(0.008, 8, 6), eyeP, sx, 0.02, -0.117);
-    if (c.id !== 'manager') mesh(head, B(0.04, 0.008, 0.01), hairDark, sx, 0.05, -0.112, 0, 0, sx > 0 ? -0.12 : 0.12);
-  }
-  mesh(head, B(0.045, 0.008, 0.01), std(0x6b2c2c, 0.6), 0, -0.055, -0.112);
-
-  switch (c.id) {
-    case 'manager': {
-      head.children[0].material = std(c.skin, 0.32);
-      const grey = std(0x9a9a9a, 0.9);
-      mesh(head, B(0.03, 0.06, 0.13), grey, -0.112, 0.01, 0.03);
-      mesh(head, B(0.03, 0.06, 0.13), grey, 0.112, 0.01, 0.03);
-      mesh(head, B(0.2, 0.06, 0.03), grey, 0, 0.0, 0.112);
-      mesh(head, B(0.04, 0.006, 0.01), grey, -0.042, 0.052, -0.112, 0, 0, 0.1);
-      mesh(head, B(0.04, 0.006, 0.01), grey, 0.042, 0.052, -0.112, 0, 0, -0.1);
-      mesh(head, B(0.06, 0.012, 0.012), grey, 0, -0.04, -0.118);
-      glasses(head, std(0x111111, 0.3, 0.6), new THREE.MeshStandardMaterial({ color: 0xbfdcff, transparent: true, opacity: 0.35, roughness: 0.05 }));
-      break;
-    }
-    case 'vape': {
-      const cap = std(0xdc2626, 0.7);
-      mesh(head, new THREE.SphereGeometry(0.128, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), cap, 0, 0.02, 0);
-      mesh(head, B(0.16, 0.012, 0.1), cap, 0, 0.03, 0.15);
-      mesh(head, S(0.12, 16, 10), std(0x3a2a20, 1), 0, -0.02, -0.005, 0, 0, 0, [0.96, 0.6, 1]).position.y = -0.045;
-      const pen = new THREE.Group();
-      pen.position.set(0.02, -0.055, -0.13);
-      pen.rotation.set(0.1, -0.2, 0);
-      head.add(pen);
-      mesh(pen, B(0.016, 0.012, 0.07), std(0x2a2a2a, 0.3, 0.8), 0, 0, -0.03);
-      mesh(pen, B(0.017, 0.004, 0.01), new THREE.MeshBasicMaterial({ color: 0x22d3ee }), 0, 0.007, -0.05);
-      def.vapeOrigin = pen;
-      break;
-    }
-    case 'intern': {
-      const hair = std(0x5a3a1e, 0.9);
-      mesh(head, new THREE.SphereGeometry(0.126, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2.2), hair, 0, 0.015, 0.005);
-      for (let i = 0; i < 9; i++) {
-        const a = i * 2.1;
-        mesh(head, B(0.05, 0.04, 0.06), hair, Math.cos(a) * 0.06, 0.1 + (i % 3) * 0.01, Math.sin(a) * 0.06, 0.3 * i, a, 0.4);
-      }
-      break;
-    }
-    case 'it': {
-      const hair = std(0x3b2414, 0.85);
-      mesh(head, new THREE.SphereGeometry(0.127, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), hair, 0, 0.012, 0.006);
-      mesh(head, C(0.03, 0.14), hair, 0, -0.06, 0.14, 0.4);
-      mesh(head, S(0.12, 16, 10), hair, 0, -0.07, -0.02, 0, 0, 0, [0.95, 0.62, 0.95]);
-      const band = std(0x111111, 0.4, 0.3);
-      mesh(head, new THREE.TorusGeometry(0.135, 0.008, 6, 20, Math.PI), band, 0, 0.01, 0, 0, Math.PI / 2, 0);
-      for (const sx of [-0.13, 0.13]) mesh(head, new THREE.CylinderGeometry(0.04, 0.04, 0.03, 14), band, sx, 0.0, 0, 0, 0, Math.PI / 2);
-      mesh(head, B(0.006, 0.006, 0.1), band, -0.125, -0.04, -0.06, 0.4, 0.3, 0);
-      break;
-    }
-    case 'sales': {
-      mesh(head, new THREE.SphereGeometry(0.127, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), std(0x120c08, 0.15, 0.2), 0, 0.02, 0.01, -0.15, 0, 0, [1, 1.08, 1.08]);
-      glasses(head, std(0x1a1a1a, 0.2, 0.8), std(0x050505, 0.05, 0.9), true);
-      break;
-    }
-    case 'coffee': {
-      const hair = std(0x1a0f0a, 0.7);
-      mesh(head, new THREE.SphereGeometry(0.128, 16, 10, 0, Math.PI * 2, 0, Math.PI / 1.8), hair, 0, 0.012, 0.008);
-      mesh(head, S(0.06, 12, 10), hair, 0, 0.1, 0.09);
-      const gold = std(0xd4a017, 0.2, 1);
-      for (const sx of [-0.12, 0.12]) mesh(head, S(0.012, 8, 6), gold, sx, -0.04, -0.005);
-      head.children.find(m => m.geometry.type === 'BoxGeometry' && m.position.y === -0.055).material = std(0xb91c1c, 0.4);
-      break;
-    }
-  }
+  return shadowTemplate.clone();
 }
 
 export class CharacterRig {
   constructor(charId, team) {
-    const c = charById(charId);
-    this.char = c;
+    this.char = charById(charId);
     this.team = team;
-    const teamColor = TEAMS[team]?.hex ?? 0x888888;
-    const skin = std(c.skin, 0.6), shirt = std(c.shirt, 0.85), sleeve = std(c.sleeve, 0.85),
-      pants = std(c.pants, 0.9), shoes = std(c.shoes, 0.5), vest = std(teamColor, 0.75),
-      vestDark = std(new THREE.Color(teamColor).multiplyScalar(0.45).getHex(), 0.8), strap = std(0x1a1a1a, 0.7);
-
     this.root = new THREE.Group();
-    this.body = new THREE.Group();
+    this.body = outfit(this.char, team);
     this.root.add(this.body);
-    this.hips = new THREE.Group();
-    this.hips.position.y = HIP_Y;
-    this.body.add(this.hips);
-    mesh(this.hips, B(0.37, 0.17, 0.23), pants, 0, 0.02, 0);
-    mesh(this.hips, B(0.38, 0.035, 0.24), strap, 0, 0.09, 0);
+    this.contact = footShadow();
+    this.root.add(this.contact);
+    this.hips = this.body.getObjectByName('hips');
+    this.torso = this.body.getObjectByName('torso');
+    for (const name of ['legL', 'legR', 'armL', 'armR']) this[name] = chain(this.body, name);
 
-    const shoe = end => {
-      mesh(end, B(0.12, 0.075, 0.26), shoes, 0, -0.01, -0.05);
-      mesh(end, B(0.125, 0.02, 0.27), std(0x111111, 0.9), 0, -0.045, -0.05);
-    };
-    const shorts = c.id === 'it';
-    this.legL = limbChain(this.hips, pants, shorts ? skin : pants, shoes, -0.1, -0.02, 0.43, 0.43, 0.08, shoe);
-    this.legR = limbChain(this.hips, pants, shorts ? skin : pants, shoes, 0.1, -0.02, 0.43, 0.43, 0.08, shoe);
-
-    this.torso = new THREE.Group();
-    this.torso.position.y = 0.08;
-    this.hips.add(this.torso);
-    const chestW = c.id === 'manager' ? 0.46 : 0.42;
-    mesh(this.torso, B(chestW - 0.06, 0.16, 0.2), shirt, 0, 0.08, 0);
-    mesh(this.torso, B(chestW, 0.42, 0.24), shirt, 0, 0.36, 0);
-    if (c.id === 'manager') mesh(this.torso, S(0.2, 16, 12), shirt, 0, 0.12, -0.02, 0, 0, 0, [1.1, 0.75, 0.72]);
-    if (c.id === 'sales') mesh(this.torso, B(0.12, 0.08, 0.02), std(0xf8fafc, 0.6), 0, 0.5, -0.12);
-    if (c.id === 'manager') mesh(this.torso, B(0.05, 0.14, 0.02), std(0xb91c1c, 0.5), 0, 0.46, -0.13);
-    if (c.id === 'vape') mesh(this.torso, new THREE.TorusGeometry(0.12, 0.05, 8, 16), shirt, 0, 0.55, 0.06, Math.PI / 2 + 0.3);
-
-    mesh(this.torso, B(chestW + 0.04, 0.34, 0.07), vest, 0, 0.33, -0.12);
-    mesh(this.torso, B(chestW + 0.04, 0.34, 0.07), vest, 0, 0.33, 0.12);
-    for (const sx of [-0.14, 0.14]) mesh(this.torso, B(0.06, 0.06, 0.3), vest, sx, 0.52, 0);
-    mesh(this.torso, B(chestW + 0.06, 0.07, 0.3), vestDark, 0, 0.18, 0);
-    for (const sx of [-0.12, 0, 0.12]) mesh(this.torso, B(0.09, 0.11, 0.05), vestDark, sx, 0.27, -0.17);
-    mesh(this.torso, B(0.14, 0.05, 0.012), std(0xffffff, 0.6), 0.1, 0.44, -0.16);
-    if (c.id === 'intern') {
-      mesh(this.torso, B(0.3, 0.38, 0.14), std(0x1d4ed8, 0.8), 0, 0.32, 0.22);
-      mesh(this.torso, B(0.07, 0.1, 0.01), std(0xffffff, 0.5), -0.1, 0.1, -0.13);
-      mesh(this.torso, B(0.01, 0.18, 0.01), std(0x2563eb, 0.6), -0.1, 0.22, -0.13);
-    }
-    if (c.id === 'coffee') {
-      mesh(this.torso, new THREE.CylinderGeometry(0.035, 0.03, 0.11, 12), std(0xffffff, 0.4), -0.22, 0.2, -0.05);
-      mesh(this.torso, new THREE.CylinderGeometry(0.036, 0.036, 0.02, 12), std(0x7c2d12, 0.6), -0.22, 0.26, -0.05);
-    }
-
-    const hand = end => mesh(end, S(0.045, 10, 8), skin, 0, -0.02, 0, 0, 0, 0, [0.9, 1.1, 0.8]);
-    this.armL = limbChain(this.torso, sleeve, c.id === 'it' ? skin : sleeve, skin, -chestW / 2 - 0.05, 0.5, 0.31, 0.3, 0.055, hand);
-    this.armR = limbChain(this.torso, sleeve, c.id === 'it' ? skin : sleeve, skin, chestW / 2 + 0.05, 0.5, 0.31, 0.3, 0.055, hand);
-    for (const arm of [this.armL, this.armR]) mesh(arm.upper, S(0.075, 12, 10), sleeve, 0, -0.02, 0);
-    mesh(this.armL.upper, new THREE.CylinderGeometry(0.062, 0.062, 0.06, 12), vest, 0, -0.12, 0);
-    if (c.id === 'sales') mesh(this.armR.lower, new THREE.CylinderGeometry(0.052, 0.052, 0.025, 12), std(0xd4a017, 0.2, 1), 0, -0.24, 0);
-
-    this.neck = new THREE.Group();
-    this.neck.position.y = 0.58;
-    this.torso.add(this.neck);
-    mesh(this.neck, new THREE.CylinderGeometry(0.05, 0.055, 0.1, 12), skin, 0, 0.04, 0);
-    this.head = new THREE.Group();
-    this.head.position.y = 0.2;
-    this.neck.add(this.head);
+    // Keep the original head pivot: castPlayers also uses it for hit testing.
+    this.neck = joint(this.torso, 'neck', 0, 0.58);
+    this.head = joint(this.neck, 'head', 0, 0.2);
+    const skin = new THREE.MeshStandardMaterial({ color: this.char.skin, roughness: 0.65 });
     const def = {};
-    buildHead(this.head, c, skin, def);
+    buildHead(this.head, this.char, skin, def);
     this.vapeOrigin = def.vapeOrigin || null;
 
     this.hold = new THREE.Group();
@@ -240,8 +541,7 @@ export class CharacterRig {
     this.weaponType = null;
     this.propKey = null;
     this.poseArms(null, null);
-    compactChildren(this.root);
-    this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    this.root.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; } });
   }
 
   // Hands go to the held item's grip points (hold-local), or hang relaxed when nothing is held.
@@ -284,6 +584,27 @@ export class CharacterRig {
     }
   }
 
+  // Lobby only. Angle the item across the torso and retarget both hands.
+  setPreviewWeapon(type) {
+    this.setWeapon(type);
+    if (!type) return;
+    if (type === 'knife') {
+      this.hold.position.set(0.156, 0.321, -0.32);
+      this.hold.rotation.set(0.9, 0.51, -0.24);
+    } else if (type === 'glock') {
+      this.hold.position.set(0.04, 0.33, -0.409);
+      this.hold.rotation.set(0.36, 0.65, -0.15);
+    } else if (type === 'rpg') {
+      this.hold.position.set(0.112, 0.236, -0.313);
+      this.hold.rotation.set(-0.46, 0.71, -0.08);
+    } else {
+      this.hold.position.set(0.128, 0.315, -0.26);
+      this.hold.rotation.set(-0.53, 0.9, -0.08);
+    }
+    const { r, l } = GRIPS[type];
+    this.poseArms(r, l);
+  }
+
   setProp(type, variant = 0) {
     const key = type + variant;
     if (this.propKey === key) return;
@@ -302,6 +623,7 @@ export class CharacterRig {
 
   // state: { speed, crouch, pitch, alive, onGround }
   update(dt, st) {
+    this.contact.visible = st.onGround && st.alive;
     if (!st.alive) {
       this.deadT = Math.min(1, this.deadT + dt * 2.6);
       const e = 1 - Math.pow(1 - this.deadT, 3);
@@ -318,13 +640,20 @@ export class CharacterRig {
     const swing = moving ? Math.sin(this.phase) * Math.min(0.75, st.speed * 0.14) : 0;
     const crouch = st.crouch ? 1 : 0;
     this.hips.position.y = HIP_Y - crouch * 0.34 + (moving ? Math.abs(Math.cos(this.phase)) * 0.03 : Math.sin(this.phase) * 0.005);
-    // Positive X rotation swings a limb forward (-Z); knees bend with negative values.
-    this.legL.upper.rotation.x = swing + crouch * 1.1;
-    this.legR.upper.rotation.x = -swing + crouch * 1.1;
-    this.legL.lower.rotation.x = -Math.max(0, -swing) * 1.1 - crouch * 1.9;
-    this.legR.lower.rotation.x = -Math.max(0, swing) * 1.1 - crouch * 1.9;
-    this.legL.end.rotation.x = crouch * 0.8;
-    this.legR.end.rotation.x = crouch * 0.8;
+    // Stagger the boots in the idle stance without moving the head pivot.
+    const rest = st.onGround && !crouch ? Math.max(0, 1 - (st.speed || 0) / 2) : 0;
+    this.legL.upper.rotation.z = -0.097 * rest;
+    this.legR.upper.rotation.z = 0.113 * rest;
+    this.legL.end.rotation.z = -this.legL.upper.rotation.z;
+    this.legR.end.rotation.z = -this.legR.upper.rotation.z;
+    this.legL.end.rotation.y = 0.09 * rest;
+    this.legR.end.rotation.y = -0.2 * rest;
+    this.legL.upper.rotation.x = swing + crouch * 1.1 + rest * 0.15;
+    this.legR.upper.rotation.x = -swing + crouch * 1.1 + rest * 0.012;
+    this.legL.lower.rotation.x = -Math.max(0, -swing) * 1.1 - crouch * 1.9 - rest * 0.131;
+    this.legR.lower.rotation.x = -Math.max(0, swing) * 1.1 - crouch * 1.9 - rest * 0.131;
+    this.legL.end.rotation.x = crouch * 0.8 - rest * 0.019;
+    this.legR.end.rotation.x = crouch * 0.8 + rest * 0.119;
     if (!st.onGround) { this.legL.upper.rotation.x = 0.6; this.legL.lower.rotation.x = -1.0; this.legR.upper.rotation.x = -0.2; this.legR.lower.rotation.x = -0.4; }
     this.torso.rotation.x = -crouch * 0.2 + st.pitch * 0.45;
     this.head.rotation.x = st.pitch * 0.45;
