@@ -1,7 +1,8 @@
 import { ROOM_ID } from './config.js';
+import { openLan } from './lan.js';
 
 const PEER_OPTS = {
-  host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1,
+  host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 0,
   config: {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
@@ -10,11 +11,14 @@ const PEER_OPTS = {
     ],
   },
 };
-const OFFLINE_ERRORS = ['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible', 'ssl-unavailable'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// One fixed room: whoever arrives first claims the room id and becomes host,
-// everyone else connects to that id.
+// Only the first browser owns the shared v7 id. A guest needs a unique peer
+// id, but generating one here avoids a second HTTP round trip to /peerjs/id.
+function guestId() {
+  return 'mw-guest-' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
+}
+
 export class Net {
   constructor() {
     this.role = 'none';
@@ -22,78 +26,136 @@ export class Net {
     this.hostConn = null;
     this.conns = new Map();
     this.handlers = {};
-    this.closing = false;
+    this.generation = 0;
+    this.lan = document.documentElement.hasAttribute('data-lan');
   }
 
   on(evt, fn) { this.handlers[evt] = fn; }
   emit(evt, ...args) { this.handlers[evt]?.(...args); }
 
   async connect(status = () => {}) {
-    this.closing = false;
-    if (!window.Peer) { this.role = 'offline'; return this.role; }
-    for (let attempt = 0; attempt < 4; attempt++) {
-      status(attempt ? `Retrying (${attempt + 1}/4)...` : 'Looking for the office...');
-      const hosted = await this.tryHost();
-      if (hosted === 'ok') { this.role = 'host'; return this.role; }
-      if (hosted === 'offline') break;
-      status('Office found. Walking in...');
-      const joined = await this.tryJoin();
-      if (joined === 'ok') { this.role = 'client'; return this.role; }
-      await sleep(500 + Math.random() * 900);
+    this.close();
+    const generation = this.generation;
+    if (this.lan) {
+      status('Joining the LAN match...');
+      const room = openLan(conn => this.accept(conn), () => this.lost(room));
+      this.peer = room;
+      const role = await room.ready;
+      if (generation !== this.generation) return 'cancelled';
+      if (role === 'client') this.listenToHost(room, room.host);
+      if (role === 'failed') this.destroyPeer();
+      return this.role = role;
     }
-    this.destroyPeer();
-    this.role = 'offline';
-    return this.role;
+    // A browser without a PeerJS runtime can still play local practice.
+    if (!window.Peer) return this.role = 'offline';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await sleep(500 + Math.random() * 700);
+      if (generation !== this.generation) return 'cancelled';
+      status(attempt ? 'Retrying the office connection...' : 'Looking for the office...');
+      const hosted = await this.attempt(true);
+      if (generation !== this.generation) return 'cancelled';
+      if (hosted === 'ok') return this.role = 'host';
+      if (hosted !== 'taken') continue;
+      status('Office found. Connecting to the host...');
+      const joined = await this.attempt(false);
+      if (generation !== this.generation) return 'cancelled';
+      if (joined === 'ok') return this.role = 'client';
+    }
+    // A failed network join must never create a second, private match.
+    return this.role = 'failed';
   }
 
-  tryHost() {
+  attempt(hosting) {
     return new Promise(resolve => {
-      let done = false;
-      const finish = r => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-      const peer = new window.Peer(ROOM_ID, PEER_OPTS);
+      let peer;
+      try { peer = new window.Peer(hosting ? ROOM_ID : guestId(), PEER_OPTS); }
+      catch { resolve('failed'); return; }
       this.peer = peer;
-      const timer = setTimeout(() => { this.destroyPeer(); finish('offline'); }, 9000);
-      peer.on('open', () => {
-        peer.on('connection', conn => this.accept(conn));
-        finish('ok');
-      });
-      peer.on('error', e => {
-        if (done) { this.emit('error', e); return; }
-        this.destroyPeer();
-        finish(e.type === 'unavailable-id' ? 'taken' : OFFLINE_ERRORS.includes(e.type) ? 'offline' : 'taken');
-      });
-      peer.on('disconnected', () => { if (done && !this.closing) try { peer.reconnect(); } catch { /* broker gone */ } });
-    });
-  }
-
-  tryJoin() {
-    return new Promise(resolve => {
       let done = false;
-      const finish = r => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-      const peer = new window.Peer(undefined, PEER_OPTS);
-      this.peer = peer;
-      const timer = setTimeout(() => { this.destroyPeer(); finish('fail'); }, 7000);
+      const finish = result => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.cancelAttempt = null;
+        if (result !== 'ok' && this.peer === peer) this.destroyPeer();
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish('failed'), hosting ? 10000 : 15000);
+      this.cancelAttempt = () => finish('cancelled');
+      if (hosting) peer.on('connection', conn => {
+        if (this.peer === peer) this.accept(conn);
+      });
       peer.on('open', () => {
-        const conn = peer.connect(ROOM_ID, { reliable: true });
-        this.hostConn = conn;
+        if (this.peer !== peer) return;
+        if (done) {
+          if (hosting) this.emit('discoverable', true);
+          return;
+        }
+        if (hosting) return finish('ok');
+        let conn;
+        try { conn = peer.connect(ROOM_ID, { reliable: true }); }
+        catch { return finish('failed'); }
+        if (!conn) return finish('failed');
+        this.listenToHost(peer, conn, () => finish('failed'));
         conn.on('open', () => finish('ok'));
-        conn.on('data', msg => this.emit('message', msg, 'host'));
-        conn.on('close', () => { if (done && !this.closing) this.emit('hostLost'); });
-        conn.on('error', () => { if (!done) { this.destroyPeer(); finish('fail'); } });
       });
-      peer.on('error', () => { if (!done) { this.destroyPeer(); finish('fail'); } else if (!this.closing) this.emit('hostLost'); });
+      peer.on('error', error => {
+        if (this.peer !== peer) return;
+        if (!done) return finish(hosting && error.type === 'unavailable-id' ? 'taken' : 'failed');
+        // Broker connectivity and the established game channel are independent.
+        // A failed offer from another player must not end a working match.
+        if (hosting && error.type === 'unavailable-id') this.lost(peer);
+        else if (!hosting && !this.hostConn?.open) this.lost(peer);
+      });
+      peer.on('disconnected', () => {
+        if (this.peer !== peer) return;
+        if (!done) return finish('failed');
+        if (!hosting) return;
+        this.emit('discoverable', false);
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => {
+          if (this.peer !== peer || peer.open) return;
+          try { peer.reconnect(); } catch { this.lost(peer); }
+        }, 1500);
+      });
+      peer.on('close', () => {
+        if (!done) finish('failed');
+        else this.lost(peer);
+      });
     });
+  }
+
+  listenToHost(peer, conn, failed) {
+    this.hostConn = conn;
+    conn.on('data', msg => {
+      if (this.hostConn === conn) this.emit('message', msg, 'host');
+    });
+    const gone = () => {
+      if (this.hostConn !== conn) return;
+      if (this.role === 'client') this.lost(peer);
+      else failed?.();
+    };
+    conn.on('close', gone);
+    conn.on('error', gone);
+  }
+
+  lost(peer) {
+    if (this.peer !== peer) return;
+    this.close();
+    this.emit('hostLost');
   }
 
   accept(conn) {
+    const owner = this.peer;
     conn.on('data', msg => {
-      if (!msg || typeof msg !== 'object') return;
+      if (owner !== this.peer || !msg || typeof msg !== 'object') return;
       if (msg.type === 'join' && msg.player?.id && !conn.pid) {
-        conn.pid = String(msg.player.id).slice(0, 40);
-        this.conns.set(conn.pid, conn);
+        const id = String(msg.player.id).slice(0, 40);
+        if (this.conns.has(id)) return conn.close();
+        conn.pid = id;
+        this.conns.set(id, conn);
       }
-      if (!conn.pid) return;
-      this.emit('message', msg, conn.pid);
+      if (this.conns.get(conn.pid) === conn) this.emit('message', msg, conn.pid);
     });
     const gone = () => {
       if (conn.pid && this.conns.get(conn.pid) === conn) {
@@ -127,17 +189,20 @@ export class Net {
   }
 
   destroyPeer() {
-    try { this.hostConn?.close(); } catch { /* ignore */ }
-    for (const c of this.conns.values()) try { c.close(); } catch { /* ignore */ }
-    this.conns.clear();
-    try { this.peer?.destroy(); } catch { /* ignore */ }
+    // Invalidate callbacks before closing. PeerJS can emit close and
+    // disconnected synchronously, including during a failed join attempt.
+    const peer = this.peer;
     this.peer = null;
     this.hostConn = null;
+    this.conns.clear();
+    clearTimeout(this.reconnectTimer);
+    this.cancelAttempt?.();
+    try { peer?.destroy(); } catch { /* already closed */ }
   }
 
   close() {
-    this.closing = true;
-    this.destroyPeer();
+    this.generation++;
     this.role = 'none';
+    this.destroyPeer();
   }
 }

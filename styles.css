@@ -137,7 +137,7 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 6px; margin: 0 1px; b
 /* ---------------- HUD (CS-style) ---------------- */
 #hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; font-family: var(--hud); text-shadow: 0 1px 3px rgba(0,0,0,.8); user-select: none; }
 #radar { position: absolute; left: 18px; top: 18px; width: 200px; height: 200px; border-radius: 50%; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
-#netBadge { position: absolute; left: 18px; top: 224px; width: 200px; text-align: center; font: 700 11px var(--hud); letter-spacing: .3em; color: var(--muted); }
+#netBadge { position: absolute; left: 18px; top: 224px; width: 200px; text-align: center; font: 700 11px var(--hud); letter-spacing: .07em; color: #fff; text-shadow: 0 1px 4px #000, 0 0 6px #000; }
 #scoreTop { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: flex; align-items: stretch; gap: 3px; }
 .st-team { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; min-width: 132px; padding: 6px 14px; background: rgba(10,12,16,.72); }
 .st-team.auto { border-bottom: 3px solid var(--auto); border-radius: 3px 0 0 3px; }
@@ -398,3 +398,9 @@ body.touch-mode #useProgress small { display: none; }
   #touch .t-boost { left: 82px; }
   #touch .t-pause { top: 64px; }
 }
+
+#networkIssue { z-index: 80; }
+#networkIssue .modal { max-height: 96vh; overflow: auto; }
+#networkReason { margin: 14px 0; line-height: 1.5; }
+#networkIssue .btn { letter-spacing: .04em; padding-inline: 10px; }
+#soloPractice { flex: 1.65; }

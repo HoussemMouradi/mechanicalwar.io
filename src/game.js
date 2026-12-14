@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
-  MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAMS, WEAPONS, PROPS, QUALITY, charById,
+  MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAM_LIMIT, TEAMS, WEAPONS, PROPS, QUALITY, charById,
 } from './config.js';
 import { recoilImpulse, recoilFrame, exchange, reloadPose, latchPose, remotePose } from './motion.js';
 import { distantPickup, planeGeo } from './geometry.js';
@@ -35,11 +35,12 @@ const _head = new THREE.Vector3();
 const pickupShadow = planeGeo(1, 1);
 
 export class Game {
-  constructor({ profile, settings, onStatus, onFail, onPauseChange }) {
+  constructor({ profile, settings, onStatus, onFail, onConnectionIssue, onPauseChange }) {
     this.profile = profile;
     this.settings = settings;
     this.quality = QUALITY[settings.quality] || QUALITY.high;
     this.onStatus = onStatus || (() => {});
+    this.onConnectionIssue = onConnectionIssue;
     this.onFail = onFail || (() => {});
     this.onPauseChange = onPauseChange || (() => {});
     this.me = {
@@ -95,6 +96,10 @@ export class Game {
     this.net.on('message', (msg, from) => this.onNet(msg, from));
     this.net.on('peerLeft', id => this.host?.removePlayer(id));
     this.net.on('hostLost', () => this.onHostLost());
+    this.net.on('discoverable', online => {
+      this.discoverable = online;
+      this.updateNetworkBadge();
+    });
     await this.connectAndJoin(null);
     this.startTicker();
   }
@@ -211,37 +216,64 @@ export class Game {
     }
   }
 
-  async connectAndJoin(rejoin) {
-    this.onStatus('Connecting to the office...');
-    const role = await this.net.connect(s => this.onStatus(s));
+  updateNetworkBadge() {
+    if (this.role === 'offline') return this.hud.netBadge('OFFLINE · SOLO');
+    if (!this.ready) return this.hud.netBadge('CONNECTING');
+    const role = this.role === 'client' ? 'ONLINE' : this.discoverable ? 'HOST' : 'RECONNECTING';
+    const room = this.net.lan ? 'LAN' : 'V7';
+    this.hud.netBadge(room + ' · ' + role + ' · ' + (1 + this.remotes.size) + '/' + (2 * TEAM_LIMIT));
+  }
+
+  async connectAndJoin(rejoin, issue = '') {
+    this.discoverable = true;
+    this.role = 'connecting';
+    this.updateNetworkBadge();
+    let role;
+    while (!this.leaving) {
+      if (issue && await this.onConnectionIssue(issue) === 'offline') {
+        role = 'offline';
+        break;
+      }
+      this.onStatus('Connecting to the office...');
+      role = await this.net.connect(s => this.onStatus(s));
+      if (role !== 'failed') break;
+      issue = this.net.lan
+        ? 'The LAN match is unavailable. Check that the launcher is running and use the full link it printed.'
+        : 'Could not reach the multiplayer room. Retry, or use play-lan.cmd on one PC and open its link on every device on the same network.';
+    }
+    if (this.leaving || role === 'cancelled') return;
     this.role = role;
     const info = { id: this.me.id, name: this.me.name, team: this.me.team, char: this.me.char };
     if (role === 'host' || role === 'offline') {
       this.host = new Host(this);
       this.host.handle(this.me.id, { type: 'join', player: info, rejoin });
-      if (role === 'offline') this.hud.toast('Multiplayer server unreachable - offline practice mode', 6000);
+      if (role === 'offline') this.hud.toast('Solo practice. Other players cannot join.', 6000);
     } else {
       this.host = null;
-      this.net.send({ type: 'join', player: info, rejoin });
-      clearTimeout(this.welcomeTimer);
+      this.onStatus('Waiting for the host to send the match...');
       this.welcomeTimer = setTimeout(() => {
-        if (!this.ready) this.onFail('The office did not answer. Try again in a moment.');
-      }, 9000);
+        if (this.ready || this.leaving) return;
+        this.net.close();
+        this.connectAndJoin(rejoin, 'The host did not send the match. Check that everyone has refreshed the game, then retry.');
+      }, 15000);
+      this.net.send({ type: 'join', player: info, rejoin });
     }
-    this.hud.netBadge(role === 'host' ? 'HOST' : role === 'client' ? 'ONLINE' : 'OFFLINE');
   }
 
   onHostLost() {
-    if (this.leaving) return;
-    this.ready = false;
-    this.hud.banner('<b>Host left the office</b><small>Re-electing a new host...</small>', 3000);
-    const rejoin = {
+    if (this.leaving || this.role === 'connecting') return;
+    clearTimeout(this.welcomeTimer);
+    const rejoin = this.ready && this.me.alive ? {
       x: this.me.pos.x, y: this.me.pos.y, z: this.me.pos.z, yaw: this.me.yaw,
       primary: this.me.inv.primary && { type: this.me.inv.primary.type, ammo: this.me.inv.primary.ammo, res: this.me.inv.primary.res },
-    };
-    this.net.close();
+    } : null;
+    this.ready = false;
+    this.role = 'connecting';
+    this.host = null;
+    this.updateNetworkBadge();
+    this.onStatus('Host disconnected. Rejoining the office...');
     this.clearWorldState();
-    setTimeout(() => this.connectAndJoin(this.me.alive ? rejoin : null), 250 + Math.random() * 1200);
+    this.rejoinTimer = setTimeout(() => this.connectAndJoin(rejoin), 250 + Math.random() * 1200);
   }
 
   clearWorldState() {
@@ -1084,6 +1116,7 @@ export class Game {
         this.syncGrenades(msg.grenades || []);
         this.applyVitals(msg.vitals);
         this.ready = true;
+        this.updateNetworkBadge();
         this.onStatus(null);
         this.updateHudWeapon();
         this.hud.setHp(m.hp);
@@ -1098,6 +1131,7 @@ export class Game {
       case 'joined': {
         if (msg.player.id === m.id) break;
         const r = this.addRemote(msg.player);
+        this.updateNetworkBadge();
         if (r) this.hud.toast(`${r.name} joined ${TEAMS[r.team].name} as ${charById(r.char).name}`);
         break;
       }
@@ -1105,6 +1139,7 @@ export class Game {
         const r = this.remotes.get(msg.id);
         if (r) this.hud.toast(`${r.name} left the office`);
         this.removeRemote(msg.id);
+        this.updateNetworkBadge();
         break;
       }
       case 'snap':
@@ -1725,6 +1760,8 @@ export class Game {
   loop() {
     if (this.disposed) return;
     requestAnimationFrame(this.loop);
+    // Keep the main thread free for signaling during the loading overlay.
+    if (!this.ready) return;
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = now();
     if (this.ready && this.me.alive && !this.paused) this.movePlayer(dt);
@@ -1770,6 +1807,8 @@ export class Game {
 
   leave() {
     this.leaving = true;
+    clearTimeout(this.welcomeTimer);
+    clearTimeout(this.rejoinTimer);
     if (!this.host) this.net?.send({ type: 'leave' });
     setTimeout(() => this.net?.close(), 150);
     this.worker?.terminate();
