@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { buildAtrium, hangingGarden, polishAisle, HALL } from './atrium.js';
+import { dressOffice } from './studio.js';
+import { hatchback, overdrive } from './motors.js';
 import { materials, TEX } from './textures.js';
 import { StaticBatch, boxGeo, beveledBoxGeo, planeGeo, trs } from './geometry.js';
-import { buildPropMesh } from './props.js';
 import { PROPS } from './config.js';
 
 export const WALL_H = 3.4;
@@ -30,7 +32,6 @@ export function buildWorld(scene, quality) {
   const tv = new THREE.MeshStandardMaterial({ map: M.screens[2].map, emissiveMap: M.screens[2].map, emissive: 0xffffff, emissiveIntensity: 0.7, roughness: 0.2 });
   const vend = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x9fd7ff, emissiveIntensity: 0.9, roughness: 0.3 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
-  const carPaint = new THREE.MeshPhysicalMaterial({ color: 0xd9480f, roughness: 0.3, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.1 });
   const cardboard = new THREE.MeshStandardMaterial({ color: 0xb08850, roughness: 0.95 });
   const bookMats = [0x9d412f, 0x486b87, 0x527763, 0xd8c4a8, 0x334155, 0xa17126].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
 
@@ -165,7 +166,7 @@ export function buildWorld(scene, quality) {
       for (let n = 0; n < 3 + Math.abs(Math.round(x / 2.5)) % 5; n++) {
         deco(boxGeo(2.38, 0.022, 0.10), M.greyPlastic, trs(x, 2.61 - n * 0.08, z + inward * 0.13, inward * 0.2), false);
       }
-      if (inward < 0 && !quality.shadows) {
+      if (inward < 0) {
         batch.add(planeGeo(2.32, 3.6), M.windowLight, trs(x - 0.7, 0.008, z - 2.6, -Math.PI / 2, 0, -0.2), { cast: false, receive: false });
       }
     }
@@ -180,7 +181,7 @@ export function buildWorld(scene, quality) {
     if (floorMats.has(source)) return floorMats.get(source);
     const mat = source.clone();
     mat.lightMap = TEX.bounce(false, xs, zs, W, D);
-    mat.lightMapIntensity = 5.4;
+    mat.lightMapIntensity = 2.45;
     floorMats.set(source, mat);
     return mat;
   }
@@ -188,10 +189,14 @@ export function buildWorld(scene, quality) {
   const ceiling = M.ceiling.clone();
   ceiling.lightMap = TEX.bounce(true, xs, zs, W, D);
   ceiling.lightMapIntensity = 2.4;
-  batch.add(planeGeo(W, D, 1.2), ceiling, trs(0, WALL_H, 0, Math.PI / 2), { cast: true, receive: true });
-  // A roof above the suspended tiles stops low-angle light from leaking
-  // through the plenum wherever the PCF kernel overlaps the ceiling.
-  if (quality.shadows) batch.add(planeGeo(W + 1, D + 1), ceiling, trs(0, WALL_H + 0.32, 0, Math.PI / 2));
+  buildAtrium(batch, M, ceiling, quality);
+  hangingGarden(batch, M);
+  // Fill the service plenum above each side room. The higher central roof
+  // is the only opening, including for airborne props and thrown items.
+  for (const s of [-1, 1]) {
+    collider(33.5 * s, 5, 0, 6.5, 1.6, 28, { radar: false });
+    collider(0, 5, 20.5 * s, 27, 1.6, 7.5, { radar: false });
+  }
   const floorPatch = (x0, x1, z0, z1, mat) => deco(planeGeo(x1 - x0, z1 - z0, mat.userData.meters), floorFinish(mat), trs((x0 + x1) / 2, 0.004, (z0 + z1) / 2, -Math.PI / 2), false);
   floorPatch(-40, -28, -28, 28, M.concrete);
   floorPatch(28, 40, -28, 28, carpetBlue);
@@ -201,11 +206,22 @@ export function buildWorld(scene, quality) {
   floorPatch(6, 24, -28, -15, carpetWarm);
 
   // The circulation path is a graphite inset, edged in each department's color.
-  const runner = M.carpet.clone(); runner.color.setHex(0xb5c7d7);
+  const runner = M.concrete.clone();
+  runner.color.setHex(0x747f8f);
+  runner.normalScale.setScalar(0.38);
+  runner.roughness = 0.39;
+  runner.metalness = 0.26;
   floorPatch(-28, 28, -2, 2, runner);
+  if (quality.shadows) polishAisle(floorFinish(runner));
   for (const side of [-1, 1]) {
     const accent = side < 0 ? M.orangeTrim : M.blueTrim;
     for (const z of [-2, 2]) {
+      for (let i = 0; i < 13; i++) {
+        const x = side * (3 + 2 * i);
+        trim(M.metal, x, 0.006, z * 0.881, 1.94, 0.002, 0.025);
+        if (i % 3 === 0) for (let k = 0; k < 3; k++) deco(boxGeo(0.074, 0.002, 0.165),
+          accent, trs(x - side * k * 0.13, 0.006, z * 0.934, 0, Math.sign(z) * side * 0.51), false);
+      }
       trim(accent, side * 14, 0.006, z, 27.96, 0.002, 0.055);
       trim(M.frame, side * 14, 0.005, z * 1.04, 27.96, 0.002, 0.03);
       trim(accent, side * 34, 0.007, z, 11.95, 0.002, 0.08);
@@ -330,8 +346,8 @@ export function buildWorld(scene, quality) {
   solid(-3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
   solid(3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
   solid(0, 0, -21.6, 5.9, 0.75, 0.7, M.wood, { radar: false });
-  stamp(buildPropMesh('monitor', 5), -1.2, 0.99, -21.7, Math.PI);
-  stamp(buildPropMesh('monitor', 4), 1.2, 0.99, -21.7, Math.PI);
+  prop('monitor', -1.2, 0.75, -21.7, Math.PI, 5);
+  prop('monitor', 1.2, 0.75, -21.7, Math.PI, 4);
   gun('rpg', 0, 1.1, -20.6);
   prop('phone', 2.2, 1.1, -20.5, 0.3);
   prop('stapler', -2, 1.1, -20.6, -0.4);
@@ -460,45 +476,27 @@ export function buildWorld(scene, quality) {
   prop('bin', 23.2, 0, 27.2);
 
   /* ---------- open plan ---------- */
-  const podMonitorVariants = [0, 1, 2, 3, 4, 5];
   let podIndex = 0;
   function deskPod(cx, cz) {
-    const TOP = 0.75;
-    groundShadow(cx, cz, 3.15, 1.72);
-    for (const row of [-1, 1]) {
-      const rz = cz + row * 0.43;
-      solid(cx, TOP - 0.04, rz, 3.2, 0.04, 0.8, M.wood, { radar: false });
-      for (const ex of [-1.57, 0, 1.57]) solid(cx + ex, 0, rz, 0.05, TOP - 0.04, 0.72, M.frame, { collide: false });
-      colliders.push({ x: cx, y: TOP / 2, z: rz, hx: 1.6, hy: TOP / 2, hz: 0.4 });
-      for (const side of [-0.8, 0.8]) {
-        const dx = cx + side;
-        const facing = row < 0 ? Math.PI : 0;
-        const mz = cz + row * 0.12;
-        const v = podMonitorVariants[(podIndex++) % 6];
-        stamp(buildPropMesh('monitor', v), dx - 0.3, TOP + 0.24, mz, facing);
-        stamp(buildPropMesh('monitor', v + 1), dx + 0.3, TOP + 0.24, mz, facing + (row < 0 ? 0.2 : -0.2));
-        // Scattered review sheets stay flat under the movable desk equipment.
-        if (podIndex % 3 !== 0) {
-          const shift = podIndex % 5 === 1 ? 0.56 : -0.56;
-          deco(planeGeo(0.214, 0.291), M.whitePlastic, trs(dx + shift, TOP + 0.002, cz + row * 0.49, -Math.PI / 2, 0, 0.13), false);
-          deco(planeGeo(0.297, 0.21), M.blueprint, trs(dx + shift, TOP + 0.003, cz + row * 0.56, -Math.PI / 2, 0, facing - 0.17), false);
-        }
-        prop('keyboard', dx, TOP, cz + row * 0.62, 0, podIndex);
-        if (podIndex % 3 === 0) prop('mug', dx + 0.55, TOP, cz + row * 0.6, 0, podIndex);
-        if (podIndex % 5 === 1) prop('phone', dx - 0.6, TOP, cz + row * 0.58, row < 0 ? 0.3 : Math.PI - 0.3);
-        deco(boxGeo(0.2, 0.45, 0.45), M.blackPlastic, trs(dx + 0.55, 0.23, cz + row * 0.5));
-        deco(boxGeo(0.005, 0.3, 0.01), M.blueTrim, trs(dx + 0.45, 0.3, cz + row * 0.5 + row * 0.226), false);
-        const chair = buildPropMesh('chair', podIndex);
-        stamp(chair, dx, PROPS.chair.half[1], cz + row * 1.3, row < 0 ? 0 : Math.PI);
-        groundShadow(dx, cz + row * 1.3, 0.45, 0.45);
-        colliders.push({ x: dx, y: 0.25, z: cz + row * 1.3, hx: 0.27, hy: 0.25, hz: 0.27 });
-      }
+    // Each bay is an independent piece of furniture. Only the acoustic
+    // partition and its conduit stay fixed when the workstations move.
+    for (const row of [-1, 1]) for (const side of [-0.8, 0.8]) {
+      const x = cx + side, facing = row < 0 ? Math.PI : 0;
+      const v = podIndex++;
+      prop('desk', x, 0, cz + row * 0.43, facing, Number(cx > 0));
+      prop('monitor', x - row * 0.3, 0.75, cz + row * 0.19, facing + 0.13, v);
+      prop('monitor', x + row * 0.3, 0.75, cz + row * 0.19, facing - 0.13, v + 1);
+      prop('keyboard', x, 0.757, cz + row * 0.62, facing, v);
+      prop('disc', x + row * 0.57, 0.754, cz + row * 0.613, facing - 0.18);
+      prop('succulent', x + row * 0.683, 0.75, cz + row * 0.292, v, v);
+      if (v % 3 === 0) prop('phone', x - row * 0.534, 0.75, cz + row * 0.612, facing + 0.11);
+      else prop('mug', x - row * 0.545, 0.75, cz + row * 0.615, facing + 0.42, v);
+      prop('chair', x, 0, cz + row * 1.3, facing + Math.PI + Math.sin(v * 4.7) * 0.24, v);
     }
     solid(cx, 0, cz, 3.3, 1.3, 0.06, M.fabric);
     solid(cx, 1.3, cz, 3.34, 0.03, 0.08, M.frame, { collide: false });
-    // Cable tray and modest under-desk bracing give the desks construction detail.
-    solid(cx, 0.47, cz, 3.06, 0.075, 0.19, M.darkMetal, { collide: false });
-    radar.push({ x: cx, z: cz, hx: 1.6, hz: 0.83, tall: false });
+    for (const s of [-1, 1]) trim(M.metal, cx + 1.625 * s, 0.658, cz, 0.03, 1.315, 0.072);
+    trim(M.frame, cx, 0.059, cz, 3.32, 0.118, 0.081);
   }
   for (const x of [-18.5, -6, 6, 18.5]) for (const z of [-8, 8]) deskPod(x, z);
 
@@ -527,9 +525,33 @@ export function buildWorld(scene, quality) {
     trim(M.accentWall, side * 2.109, 0.558, 0, 0.033, 1.06, 1.202);
     deco(planeGeo(1.09, 0.2725), side < 0 ? M.logoAuto : M.logoDjb, trs(side * 2.13, 0.665, 0, 0, side * Math.PI / 2), false);
   }
-  gun('ak47', 0, 1.14, 0);
-  prop('printer', -1.4, 1.14, 0.1, 0.1);
-  prop('mug', 1.2, 1.14, -0.2, 0, 1);
+  // Center showroom. The display is part of the only 206 Plus spawn.
+  gun('plus', 0, 1.39, 0);
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffae0d, metalness: 0.5, roughness: 0.28 });
+  const cyan = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.06, 3, 3.5) });
+  for (const side of [-1, 1]) {
+    const face = side === 1 ? 0 : Math.PI;
+    trim(M.frame, 0, 0.63, side * 0.65, 2.72, 0.72, 0.04);
+    deco(planeGeo(2.64, 0.66), overdrive(), trs(0, 0.63, side * 0.672, 0, face), false);
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) {
+      deco(boxGeo(0.055, 0.43, 0.025), gold, trs(s * (1.51 + i * 0.129), 0.633, side * 0.655, 0, 0, s * 0.36));
+    }
+    trim(gold, side * 1.73, 1.148, 0, 0.62, 0.012, 1.22);
+    trim(cyan, 0, 0.219, side * 0.626, 4.11, 0.022, 0.02);
+  }
+  for (const r of [0.48, 0.55]) deco(new THREE.TorusGeometry(r, 0.009, 5, 64), cyan, trs(0, 1.16, 0, Math.PI / 2), false);
+  for (const [y, r, mat] of [[4.13, 1.58, M.frame], [4.23, 1.58, gold], [4.32, 1.42, cyan], [4.01, 1.55, cyan]]) {
+    deco(new THREE.TorusGeometry(r, mat === cyan ? 0.022 : 0.074, 8, 80), mat, trs(0, y, 0, Math.PI / 2), false);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2, x = Math.sin(a), z = Math.cos(a);
+    trim(M.frame, x * 1.55, 5.34, z * 1.55, 0.027, 2.41, 0.027);
+    deco(planeGeo(2, 0.5), overdrive(), trs(x * 1.1, 3.745, z * 1.1, 0, a), false);
+    deco(boxGeo(2.18, 0.57, 0.069), M.frame, trs(x * 1.06, 3.745, z * 1.06, 0, a), false);
+  }
+  collider(0, 3.85, 0, 1.1, 0.41, 1.1, { radar: false });
+  prop('printer', -2.4, 0, -19.1);
+  prop('mug', 1.2, 1.1, -20.5, 0, 1);
   solid(-12, 0, 8, 0.5, 2.0, 2.4, M.darkWood);
   solid(12, 0, -8, 0.5, 2.0, 2.4, M.darkWood);
   for (const [x, z] of [[-12, 8], [12, -8]]) for (let s = 0; s < 3; s++) {
@@ -546,6 +568,19 @@ export function buildWorld(scene, quality) {
   gun('mp5', 12, 0, 3);
   gun('ump45', -19, 0, 3.5);
   gun('ump45', 19, 0, -3.5);
+  // Symmetric resupply counters on the two outer routes.
+  for (const side of [-1, 1]) {
+    const x = 25.9 * side, z = 6.1 * side;
+    const accent = side < 0 ? M.orangeTrim : M.blueTrim;
+    solid(x, 0, z, 0.79, 0.69, 2.45, M.frame);
+    solid(x, 0.69, z, 0.82, 0.044, 2.49, M.darkWood, { radar: false });
+    for (const dz of [-1.12, 1.12]) trim(accent, x, 0.365, z + dz, 0.807, 0.65, 0.074);
+    for (const s of [-1, 1]) {
+      trim(M.lightPanel, x + 0.397 * s, 0.594, z, 0.009, 0.012, 2.12);
+      for (let k = -1; k <= 1; k++) trim(M.metal, x + 0.4 * s, 0.37, z + 0.7 * k, 0.019, 0.047, 0.25);
+    }
+    gun('rpg', x, 0.734, z);
+  }
   gun('scar', -2.5, 0, 18);
   gun('scar', 2.5, 0, -18);
   prop('bin', -9.5, 0, -12, 0);
@@ -555,100 +590,31 @@ export function buildWorld(scene, quality) {
 
   /* ---------- AUTO spawn: automotive garage ---------- */
   function car(cx, cz) {
-    const glass = new THREE.MeshStandardMaterial({ color: 0x102333, roughness: 0.115, metalness: 0.52 });
-    const add = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) =>
-      deco(geo, mat, trs(cx + x, y, cz + z, rx, ry, rz));
-    const trim = (mat, x, y, z, w, h, d, ry = 0) =>
-      add(beveledBoxGeo(w, h, d, 0.022), mat, x, y, z, 0, ry);
-
-    // Loft the bodywork through horizontal sections [height, half-width, tail, nose, corner radius].
-    function shell(mat, rows) {
-      const pos = [], index = [], n = 24;
-      for (const [y, w, tail, nose, r] of rows) {
-        for (let i = 0; i < n; i++) {
-          const a = (Math.floor(i / 6) + (i % 6) / 5) * Math.PI / 2;
-          const x = i < 6 || i >= 18 ? w - r : r - w;
-          const z = i < 12 ? nose - r : tail + r;
-          pos.push(x + r * Math.cos(a), y, z + r * Math.sin(a));
-        }
-      }
-      const top = pos.length / 3 - n;
-      for (let i = 0; i < top; i++) {
-        const j = (i + 1) % n ? i + 1 : i + 1 - n;
-        index.push(i, i + n, j, j, i + n, j + n);
-      }
-      for (let i = 1; i < n - 1; i++) index.push(0, i, i + 1, top, top + i + 1, top + i);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setIndex(index);
-      geo.computeVertexNormals();
-      add(geo, mat);
-    }
-    shell(carPaint, [
-      [0.17, 0.8, -2.04, 2.08, 0.31], [0.24, 0.885, -2.12, 2.145, 0.28],
-      [0.35, 0.878, -2.14, 2.13, 0.27], [0.62, 0.89, -2.15, 2.15, 0.31],
-      [0.7, 0.9, -2.145, 2.12, 0.31], [0.78, 0.89, -2.125, 2.04, 0.33],
-      [0.851, 0.856, -2.09, 1.64, 0.29], [0.898, 0.815, -2.06, 1.035, 0.24],
-      [0.926, 0.778, -1.58, 0.9, 0.24],
-    ]);
-    const sill = [0.918, 0.788, -1.5, 0.96, 0.26], crown = [1.383, 0.654, -0.91, 0.205, 0.209];
-    shell(glass, [sill, [1.18, 0.72, -1.196, 0.553, 0.243], crown]);
-    shell(carPaint, [[1.379, 0.66, -0.924, 0.221, 0.215], [1.427, 0.608, -0.84, 0.16, 0.235],
-      [1.459, 0.515, -0.68, 0.055, 0.25]]);
-    for (const s of [-1, 1]) {
-      // Swept pillars and window seals follow the taper of the windscreen.
-      for (const rear of [true, false]) {
-        const path = [sill, crown].map(([y, w, tail, nose, r]) =>
-          new THREE.Vector3(s * (w - 0.31 * r), y - 0.012, rear ? tail + 0.365 * r : nose - 0.346 * r));
-        add(new THREE.TubeGeometry(new THREE.LineCurve3(...path), 1, rear ? 0.049 : 0.035, 8), carPaint);
-      }
-      add(boxGeo(0.018, 0.481, 0.095), M.blackPlastic, s * 0.726, 1.15, -0.28, 0, 0, s * 0.28);
-      trim(M.chrome, s * 0.796, 0.925, -0.27, 0.012, 0.015, 1.946);
-      trim(M.blackPlastic, s * 0.845, 0.966, 0.608, 0.144, 0.036, 0.06);
-      trim(carPaint, s * 0.919, 1.009, 0.643, 0.183, 0.085, 0.119, s * 0.28);
-      trim(M.chrome, s * 0.92, 1.01, 0.583, 0.15, 0.055, 0.007, s * 0.28);
-      for (const [top, base] of [[-1.255, -0.84], [-0.235, -0.22], [0.756, 0.894]]) {
-        const seam = [[0.799, 0.916], [0.859, 0.851], [0.894, 0.78], [0.902, 0.7], [0.893, 0.62], [0.879, 0.35], [0.888, 0.25]]
-          .map(([x, y]) => new THREE.Vector3(s * x, y, THREE.MathUtils.lerp(base, top, THREE.MathUtils.smoothstep(y, 0.43, 0.883))));
-        add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seam), 10, 0.003, 4), M.frame);
-      }
-      trim(M.frame, s * 0.887, 0.786, -0.335, 0.01, 0.025, 0.139);
-      trim(M.frame, s * 0.887, 0.786, -1.081, 0.01, 0.025, 0.139);
-      trim(M.blackPlastic, s * 0.877, 0.224, 0, 0.049, 0.074, 1.995);
-      trim(M.blackPlastic, s * 0.593, 0.655, 2.105, 0.472, 0.116, 0.137, s * 0.163);
-      trim(M.lightPanel, s * 0.593, 0.685, 2.172, 0.435, 0.024, 0.018, s * 0.163);
-      trim(M.red, s * 0.56, 0.752, -2.101, 0.525, 0.095, 0.109, -s * 0.162);
-      trim(M.blackPlastic, s * 0.712, 0.413, 2.09, 0.163, 0.239, 0.092, s * 0.36);
-      trim(M.chrome, s * 0.714, 0.331, 2.133, 0.135, 0.013, 0.018, s * 0.36);
-      trim(M.chrome, s * 0.601, 0.241, -2.109, 0.219, 0.085, 0.108);
-      trim(M.blackPlastic, s * 0.601, 0.241, -2.163, 0.186, 0.061, 0.018);
-      for (const z of [-1.35, 1.35]) {
-        const hub = (r, x, depth, mat) => add(new THREE.CylinderGeometry(r, r, depth, 24), mat, s * x, 0.339, z, 0, 0, Math.PI / 2);
-        add(new THREE.CylinderGeometry(0.369, 0.369, 0.023, 24), M.blackPlastic, s * 0.892, 0.37, z, 0, 0, Math.PI / 2);
-        hub(0.338, 0.825, 0.215, rubber);
-        hub(0.245, 0.933, 0.008, M.blackPlastic);
-        hub(0.186, 0.939, 0.005, M.darkMetal);
-        hub(0.053, 0.948, 0.019, M.chrome);
-        add(new THREE.TorusGeometry(0.245, 0.011, 4, 24), M.chrome, s * 0.938, 0.339, z, 0, Math.PI / 2);
-        for (let k = 0; k < 10; k++) {
-          const a = (k + (k % 2 ? 0.29 : -0.29)) * Math.PI / 5;
-          add(boxGeo(0.012, 0.218, 0.023), M.chrome, s * 0.946, 0.339 + 0.136 * Math.cos(a), z + 0.136 * Math.sin(a), a + 0.103);
-        }
-      }
-    }
-    trim(M.blackPlastic, 0, 0.387, 2.126, 1.182, 0.245, 0.062);
-    trim(M.blackPlastic, 0, 0.629, 2.138, 0.82, 0.123, 0.058);
-    for (let y = 0.31; y <= 0.49; y += 0.043) trim(M.frame, 0, y, 2.159, 1.14, 0.013, 0.01);
-    trim(M.red, 0, 0.763, -2.138, 0.673, 0.028, 0.041);
-    trim(M.blackPlastic, 0, 0.248, -2.11, 1.486, 0.143, 0.05);
-    trim(M.blackPlastic, 0, 0.41, -2.143, 0.517, 0.161, 0.023);
-    trim(M.whitePlastic, 0, 0.41, -2.152, 0.454, 0.116, 0.03);
+    stamp(hatchback(), cx, 0, cz);
     groundShadow(cx, cz, 1.75, 4.1);
     colliders.push({ x: cx, y: 0.47, z: cz, hx: 0.93, hy: 0.47, hz: 2.15 });
     colliders.push({ x: cx, y: 1.22, z: cz - 0.2, hx: 0.8, hy: 0.28, hz: 1.05 });
     radar.push({ x: cx, z: cz, hx: 0.93, hz: 2.15, tall: false });
   }
   car(-34.5, 12);
+  // Inspection bay with a suspended hexagonal light array, floor markings,
+  // steel service rails and small recessed inspection gratings.
+  for (const side of [-1, 1]) {
+    const x = -34.5 + side * 1.65;
+    trim(gold, x, 0.007, 12, 0.077, 0.003, 5.94);
+    trim(M.frame, x - side * 0.88, 0.007, 12, 0.28, 0.003, 5.32);
+    for (let i = -29; i <= 29; i++) trim(M.metal, x - side * 0.88, 0.009, 12 + i * 0.09, 0.25, 0.002, 0.025);
+    for (let i = -11; i <= 11; i++) deco(boxGeo(0.083, 0.002, 0.27), gold, trs(x + side * 0.174, 0.007, 12 + i * 0.239, 0, 0.71), false);
+    for (let i = -3; i <= 3; i++) {
+      const px = -34.5 + side * (i % 2 ? 0.54 : 1.08), pz = 12 + i * 0.935;
+      for (let j = 0; j < 6; j++) {
+        const a = j * Math.PI / 3;
+        const xx = px + 0.495 * Math.cos(a), zz = pz + 0.495 * Math.sin(a);
+        deco(boxGeo(0.064, 0.07, 0.58), M.frame, trs(xx, 3.124, zz, 0, -a), false);
+        deco(boxGeo(0.031, 0.011, 0.57), M.lightPanel, trs(xx, 3.085, zz, 0, -a), false);
+      }
+    }
+  }
   function tires(x, z, n) {
     for (let i = 0; i < n; i++) deco(new THREE.TorusGeometry(0.3, 0.13, 10, 20), rubber, trs(x, 0.13 + i * 0.26, z, Math.PI / 2));
     collider(x, n * 0.13, z, 0.43, n * 0.13, 0.43);
@@ -714,14 +680,40 @@ export function buildWorld(scene, quality) {
   prop('plant', 39.3, 0, 26.9, 0, 5);
   prop('plant', 39.3, 0, -26.9, 0, 6);
 
-  /* ---------- ceiling lights ---------- */
-  // Two recessed linear lights mark the main aisle. Slim walnut ceiling
-  // baffles hang above the conference table and the reception counter.
+  // Distinct departure halls. Exposed orange services contrast with the
+  // lounge's oak slat ceiling and blue cove lighting.
   for (const side of [-1, 1]) {
-    trim(M.frame, 0, 3.328, side * 2.3, 55.7, 0.13, 0.46);
-    trim(M.lightPanel, 0, 3.258, side * 2.3, 55.7, 0.012, 0.084);
-    for (const x of [-25, -20, -15, -10, -5, 0, 5, 10, 15, 20, 25]) trim(M.frame, x, 3.251, side * 2.3, 0.15, 0.017, 0.15);
+    const accent = side < 0 ? M.orangeTrim : M.blueTrim;
+    for (const dz of [-1, 1]) {
+      const z = dz * 4.6;
+      trim(accent, side * 34, 3.06, z, 11.6, 0.075, 0.12);
+      trim(M.lightPanel, side * 34, 3.015, z, 11.5, 0.015, 0.049);
+      for (let i = 0; i < 7; i++) trim(M.frame, side * (29 + 1.64 * i), 3.222, z, 0.032, 0.29, 0.066);
+      trim(M.frame, side * 34, 0.009, dz * 4.74, 11.95, 0.004, 0.108);
+      trim(accent, side * 34, 0.009, dz * 4.82, 11.95, 0.004, 0.027);
+      for (let i = 0; i < 5; i++) {
+        const x = side * (29 + 1.76 * i);
+        for (let k = -1; k <= 1; k++) deco(boxGeo(0.098, 0.003, 0.367),
+          accent, trs(x + k * 0.181, 0.009, dz * 2.337, 0, dz * side * -0.62), false);
+      }
+    }
+    for (let j = -4; j <= 4; j++) {
+      const z = j * 5.8;
+      if (j === 0) continue;
+      trim(M.frame, 28.174 * side, 1.67, z, 0.087, 3.32, 0.182);
+      trim(accent, 28.226 * side, 1.7, z, 0.023, 1.8, 0.076);
+      trim(M.lightPanel, 28.229 * side, 2.74, z, 0.023, 0.153, 0.076);
+      trim(M.frame, -34, 3.139, z, 11.55, 0.159, 0.173);
+      trim(M.orangeTrim, -34, 3.051, z, 11.47, 0.018, 0.14);
+    }
+    for (let n = 0; n < 3; n++) {
+      const x = -34 + side * (1.964 + 0.179 * n);
+      deco(new THREE.CylinderGeometry(0.058, 0.058, 54, 10), [M.metal, M.orangeTrim, M.red][n], trs(x, 3.205, 0, Math.PI / 2), false);
+    }
+    trim(M.darkWood, 34 + side * 1.98, 3.355, 0, 2.2, 0.08, 55.8);
+    for (let n = -5; n <= 5; n++) trim(Math.abs(n) === 4 ? M.lightPanel : M.wood, 34 + side * 1.98 + n * 0.195, 3.225, 0, 0.089, 0.226, 55.8);
   }
+  /* ---------- ceiling lights ---------- */
   for (const cx of [-15, 0]) {
     const width = cx === 0 ? 6.5 : 9.5;
     trim(M.darkMetal, cx, 3.365, -21.5, width, 0.06, 2.35);
@@ -732,6 +724,8 @@ export function buildWorld(scene, quality) {
   }
 
   for (const x of xs) for (const z of zs) {
+    if (Math.abs(x) < HALL.x && Math.abs(z) < HALL.z) continue;
+    if (x === -36 && z === 10) continue;
     deco(boxGeo(1.3, 0.075, 0.68), M.frame, trs(x, WALL_H - 0.045, z), false);
     deco(boxGeo(1.23, 0.025, 0.61), M.whitePlastic, trs(x, WALL_H - 0.088, z), false);
     deco(boxGeo(1.12, 0.015, 0.50), M.lightPanel, trs(x, WALL_H - 0.109, z), false);
@@ -740,6 +734,7 @@ export function buildWorld(scene, quality) {
     }
   }
   for (const x of [-33, -18, 0, 18, 33]) for (const z of [-16, 0, 16]) {
+    if (!z && Math.abs(x) < HALL.x) continue;
     deco(boxGeo(0.7, 0.045, 0.7), M.greyPlastic, trs(x, WALL_H - 0.03, z), false);
     deco(planeGeo(0.64, 0.64), M.vent, trs(x, WALL_H - 0.055, z, Math.PI / 2), false);
   }
@@ -761,6 +756,7 @@ export function buildWorld(scene, quality) {
     deco(boxGeo(0.055, 0.17, 0.11), M.red, trs(x, 1.03, z + 0.62), false);
   }
 
+  dressOffice({ M, deco, trim, prop, trs });
   const meshes = batch.build(root);
   for (const m of meshes) {
     if (m.material === M.contactShadow || m.material === M.windowLight) {
@@ -789,15 +785,27 @@ export function buildWorld(scene, quality) {
       }
       m.geometry.setAttribute('color', tint);
     }
-    if (m.material === ceiling || m.material === M.lightPanel) continue;
-    m.layers.enable(2);
+
   }
   root.traverse(o => {
     if (o.material && o.material.envMapIntensity !== undefined && o.material !== M.glass && o.material !== M.chrome) o.material.envMapIntensity = 0.45;
   });
 
   const lights = addLights(scene, quality);
-  return { root, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights };
+  // Update the same array used by movement, cover and thrown-object physics.
+  // Resting furniture is solid. Nothing invisible stays behind when lifted.
+  const permanent = colliders.length;
+  function syncFurniture(props) {
+    colliders.length = permanent;
+    for (const p of props.values()) {
+      const { half, solid } = PROPS[p.type];
+      if (!solid || p.state !== 'rest') continue;
+      const chair = p.type === 'chair';
+      colliders.push({ x: p.x, y: p.y - half[1] + solid / 2, z: p.z, propId: p.id,
+        hx: chair ? 0.27 : half[0], hy: solid / 2, hz: chair ? 0.27 : half[2] });
+    }
+  }
+  return { root, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
 }
 
 // yaw -PI/2 faces +x (towards the enemy), +PI/2 faces -x.
@@ -808,43 +816,44 @@ export const SPAWNS = {
 
 function addLights(scene, quality) {
   const lights = [];
-  scene.add(new THREE.HemisphereLight(0xc4def5, 0x605f63, 0.89));
+  scene.fog = new THREE.FogExp2(0xa6c2d6, 0.0083);
+  scene.add(new THREE.HemisphereLight(0xc3deff, 0x92725e, 0.75));
 
-  const sun = new THREE.DirectionalLight(0xffe3b6, quality.shadows ? 4.1 : 0.68);
-  sun.position.set(28, 26, 60);
+  const sun = new THREE.DirectionalLight(0xffd49a, quality.shadows ? 5.65 : 1.14);
+  sun.position.set(46, 52, 33);
   sun.target.position.set(0, 0, 0);
   scene.add(sun, sun.target);
   if (quality.shadows) {
     sun.castShadow = true;
     sun.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
     Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 45, bottom: -45, near: 10, far: 160 });
-    sun.shadow.bias = -0.0004;
+    sun.shadow.bias = -0.00014;
     sun.shadow.normalBias = 0.03;
   }
 
-  // Soft overhead key light: the ceiling is excluded from its shadow pass (layer 2 only),
-  // so furniture gets grounded contact shadows as if lit by the ceiling panels.
-  const overhead = new THREE.DirectionalLight(0xf0f6ff, quality.shadows ? 1.48 : 1.65);
-  overhead.position.set(6, 40, 9);
+  // Three r160 uses the viewing camera's layers for both shadow passes.
+  // Clip away everything above the lamps using the vertical key's near plane.
+  const overhead = new THREE.DirectionalLight(0xbcd9ff, quality.shadows ? 1.12 : 1.32);
+  overhead.position.set(0, 40, 0);
   overhead.target.position.set(0, 0, 0);
   scene.add(overhead, overhead.target);
   if (quality.shadows) {
     overhead.castShadow = true;
     overhead.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
-    Object.assign(overhead.shadow.camera, { left: -42, right: 42, top: 30, bottom: -30, near: 30, far: 50 });
-    overhead.shadow.camera.layers.set(2);
-    overhead.shadow.bias = -0.0005;
+    Object.assign(overhead.shadow.camera, { left: -42, right: 42, top: 30, bottom: -30, near: 36.82, far: 41 });
+    overhead.shadow.camera.up.set(0, 0, -1);
+    overhead.shadow.bias = -0.0012;
     overhead.shadow.normalBias = 0.022;
     overhead.shadow.radius = 2.5;
   }
 
   const spots = [
-    [0, 0, 0xffeed2, 14], [-18.5, -8, 0xfff1dc, 12], [18.5, 8, 0xe3edee, 12], [-18.5, 8, 0xfff1dc, 12], [18.5, -8, 0xe3edee, 12],
-    [-34, 0, 0xffd7a1, 9], [34, 0, 0xc5e0ed, 9], [15, 21.5, 0xa6cdda, 14], [-15, -21.5, 0xfff1dc, 12], [15, -21.5, 0xffe0b0, 12],
-    [-15, 21.5, 0xfff1dc, 12], [0, -21, 0xfff1dc, 10], [-6, -8, 0xfff1dc, 10], [6, 8, 0xfff1dc, 10], [0, 22, 0xfff1dc, 10], [-34, 20, 0xffb070, 10],
+    [0, 0, 0x7dffff, 18], [-18.5, -8, 0xfff1dc, 12], [18.5, 8, 0xe3edee, 12], [-18.5, 8, 0xfff1dc, 12], [18.5, -8, 0xe3edee, 12],
+    [-34, 0, 0xffd7a1, 9], [34, 0, 0xc5e0ed, 9], [15, 21.5, 0x78cdff, 23], [-15, -21.5, 0xfff1dc, 12], [15, -21.5, 0xffe0b0, 12],
+    [-15, 21.5, 0xffaf68, 23], [0, -21, 0xfff1dc, 10], [-6, -8, 0xfff1dc, 10], [6, 8, 0xfff1dc, 10], [0, 22, 0xfff1dc, 10], [-34, 20, 0xffb070, 10],
   ];
   for (const [x, z, color, power] of spots.slice(0, quality.lights)) {
-    const l = new THREE.SpotLight(color, power * 2.4, 14, 1.2, 0.85, 1.3);
+    const l = new THREE.SpotLight(color, power * (Math.abs(z) < 13 && Math.abs(x) < 27 ? 1.35 : 2.25), 14, 1.2, 0.85, 1.3);
     l.position.set(x, WALL_H - 0.05, z);
     l.target.position.set(x, 0, z);
     scene.add(l, l.target);

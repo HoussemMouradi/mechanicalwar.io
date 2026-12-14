@@ -85,6 +85,7 @@ export function disposeSupply(object) {
   object.removeFromParent();
   const geometries = new Set(), materials = new Set();
   object.traverse(o => {
+    if (o.userData.shared) return;
     if (o.geometry) geometries.add(o.geometry);
     if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m);
   });

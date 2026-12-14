@@ -1,9 +1,8 @@
-export const VERSION = 'mw-office-v5';
+export const VERSION = 'mw-office-v7';
 
 // Everyone lands in the same room: there is no room selection any more.
-// Gameplay snapshots now include survival items and grenades. Keep older clients
-// in their previous room rather than mixing incompatible match protocols.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v5';
+// v7 synchronizes carried furniture, loose desktop objects and disc flights.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v7';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;
@@ -88,6 +87,11 @@ export const WEAPONS = {
     name: 'AWP', slot: 1, dmg: 115, headMult: 2, mag: 5, reserve: 30, rate: 1.45, auto: false, scope: true,
     spread: 0.08, scopedSpread: 0.0008, moveSpread: 0.15, kick: 4.5, reload: 3.4, range: 160, speed: 0.84,
   },
+  plus: {
+    name: '206 Plus', slot: 1, dmg: 240, blast: 9, car: true, mag: 1, reserve: 1, rate: 1.6, auto: false,
+    spread: 0, moveSpread: 0, kick: 5.2, reload: 2.4, range: 80, speed: 0.8,
+    flightSpeed: 24, restock: 45,
+  },
   rpg: {
     name: 'RPG-7', slot: 1, dmg: 130, blast: 5.5, rocket: true, mag: 1, reserve: 2, rate: 1.4, auto: false,
     spread: 0.004, moveSpread: 0.03, kick: 6, reload: 3.2, range: 90, speed: 0.85,
@@ -97,6 +101,9 @@ export const DEFAULT_LOADOUT = { primary: null, secondary: 'glock', melee: 'knif
 
 // dmg is the damage at a full-strength throw; heavy props slow you down while carried.
 export const PROPS = {
+  desk: { name: 'Workstation', dmg: 82, half: [0.795, 0.375, 0.397], carrySpeed: 0.58, heavy: true, solid: 0.75 },
+  disc: { name: 'Overdrive CD', dmg: 24, half: [0.067, 0.004, 0.067], carrySpeed: 1 },
+  succulent: { name: 'Desk Plant', dmg: 19, half: [0.085, 0.172, 0.085], carrySpeed: 1 },
   keyboard: { name: 'Keyboard', dmg: 22, half: [0.23, 0.025, 0.08], carrySpeed: 1 },
   mug: { name: 'Coffee Mug', dmg: 18, half: [0.05, 0.06, 0.05], carrySpeed: 1 },
   stapler: { name: 'Stapler', dmg: 20, half: [0.09, 0.04, 0.03], carrySpeed: 1 },
@@ -106,7 +113,7 @@ export const PROPS = {
   extinguisher: { name: 'Fire Extinguisher', dmg: 50, half: [0.1, 0.3, 0.1], carrySpeed: 0.9 },
   plant: { name: 'Potted Plant', dmg: 34, half: [0.18, 0.4, 0.18], carrySpeed: 0.92 },
   bin: { name: 'Trash Bin', dmg: 24, half: [0.17, 0.2, 0.17], carrySpeed: 0.95 },
-  chair: { name: 'Office Chair', dmg: 60, half: [0.32, 0.5, 0.32], carrySpeed: 0.75, heavy: true },
+  chair: { name: 'Office Chair', dmg: 60, half: [0.32, 0.5, 0.32], carrySpeed: 0.75, heavy: true, solid: 0.5 },
   printer: { name: 'Printer', dmg: 75, half: [0.3, 0.2, 0.25], carrySpeed: 0.7, heavy: true },
 };
 

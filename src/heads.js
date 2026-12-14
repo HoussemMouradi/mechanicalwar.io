@@ -149,7 +149,7 @@ const skull = [
 
 function faceGeometry(c) {
   const positions = [], uvs = [], indices = [];
-  const front = 32, rear = 6, sides = front + rear * 2 + 1;
+  const front = 56, rear = 9, sides = front + rear * 2 + 1;
   for (const [row, [y, radius, z, back]] of skull.entries()) {
     const mid = (z + back) / 2;
     const jaw = THREE.MathUtils.clamp(-y / 100, 0, 1);
@@ -169,6 +169,10 @@ function faceGeometry(c) {
           + 5 * relief(55, -55, 19, 22) + 3 * relief(30, -66, 7, 8);
         const nose = 16 * relief(0, -10, 10, 29) + 21 * relief(0, -27, 12, 12)
           + 11 * relief(14, -31, 6, 6);
+        // Upper/lower lid rolls, lip volume and a crease beneath the mouth.
+        depth -= 1.7 * relief(34, 13, 16, 3) + 1.1 * relief(33, 3, 15, 3);
+        depth -= 2.1 * relief(8, -61, 13, 4) + 2.7 * relief(0, -72, 21, 4);
+        depth += 1.9 * relief(0, -79, 20, 5);
         depth -= nose * (c.id === 'coffee' || c.id === 'intern' ? .8 : 1);
       }
       if (c.id === 'it' && y < -46) depth -= 18 * THREE.MathUtils.smoothstep(-y, 46, 110);
@@ -419,6 +423,9 @@ function accessories(template, c, skin) {
       oval(s * 105, -2, 0, 24, 49, 41, dark);
       oval(s * 121, -3, 0, 15, 40, 34, 0x434647, 0, 0, metal);
       oval(s * 133, -3, 0, 5, 22, 20, dark);
+      const bezel = new THREE.TorusGeometry(24, 2, 6, 24);
+      add(bezel.rotateY(s * Math.PI / 2).translate(s * 133, -3, 0), 0x78cad6, metal);
+      for (let i = -1; i <= 1; i++) ribbon([[s * 138, -11, i * 7 - 3], [s * 138, 5, i * 7 + 4]], 1.6, 0xc3b9a2, metal);
     }
     ribbon([[-122, -11, -12], [-111, -40, -70], [-83, -56, -109], [-44, -62, -124]], 3.3, dark, metal);
     oval(-42, -62, -124, 14, 8, 9, dark);
@@ -449,8 +456,12 @@ function makeHead(c, skin) {
   const template = new THREE.Group();
   // Give the profiles a small readability boost at match distance.
   template.scale.set(.00104, .001, .001);
+  const skinMap = complexion(c);
+  const relief = skinMap.clone();
+  relief.colorSpace = THREE.NoColorSpace;
   template.add(new THREE.Mesh(faceGeometry(c), new THREE.MeshStandardMaterial({
-    map: complexion(c), roughness: c.id === 'manager' ? .53 : .66,
+    map: skinMap, roughness: c.id === 'manager' ? .56 : .69,
+    bumpMap: relief, bumpScale: 0.00052, envMapIntensity: 0.55,
   })));
   accessories(template, c, skin);
   return template;

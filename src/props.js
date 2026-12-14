@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { glovedHand, attachSleeves } from './gloves.js';
+import { HALL } from './atrium.js';
 import { PROPS } from './config.js';
+import { workstation, compactDisc, leafFinish } from './studio.js';
 import { materials } from './textures.js';
-import { StaticBatch, beveledBoxGeo } from './geometry.js';
+import { StaticBatch, beveledBoxGeo, distantPickup } from './geometry.js';
 
 export const GRAVITY = 20;
-export const CEILING = 3.4;
+export const CEILING = HALL.top;
 
 const matCache = new Map();
 function pm(key, params) {
@@ -25,13 +28,15 @@ function part(group, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
 // Build each distinct finish once. Every prop still has independent transforms,
 // while repeated desk clusters and held copies share the same GPU buffers.
 const templates = new Map();
-const finishes = { keyboard: 4, mug: 4, laptop: 6, monitor: 6, chair: 2, plant: 3 };
+const finishes = { desk: 2, succulent: 3, keyboard: 4, mug: 4, laptop: 6, monitor: 6, chair: 2, plant: 3 };
 const batched = new WeakSet();
 export function buildPropMesh(type, variant = 0) {
   const finish = variant % (finishes[type] || 1);
   const key = type + ':' + finish;
   if (!templates.has(key)) templates.set(key, compactProp(model(type, finish)));
   const instance = templates.get(key).clone();
+  instance.userData.variant = finish;
+  instance.userData.propType = type;
   batched.add(instance);
   return instance;
 }
@@ -43,7 +48,7 @@ function lathe(profile, segments = 18) {
 // Each ring specifies height, half-width, half-depth and sweep. Flatten the
 // circular profile into soft rectangular sections, rolling the edges forward.
 function cushion(rings, wrap) {
-  const count = 16;
+  const count = 28;
   const geo = lathe(rings.map(([y]) => [1, y]), count);
   const { position, normal, uv } = geo.attributes;
   const curve = v => Math.sign(v) * Math.abs(v) ** 0.56;
@@ -85,6 +90,25 @@ function officeChair(g, M, variant) {
     [0.503, 0, 0, -0.27],
   ], 0.041), seat);
 
+  // Swept aluminium yoke, adjustable lumbar pad and upholstered headrest.
+  const spar = (mat, points, radius) => part(g, new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p))), 10, radius, 6), mat);
+  for (const s of [-1, 1]) {
+    spar(shell, [[s * 0.026, -0.07, -0.18], [s * 0.08, 0.06, -0.253],
+      [s * 0.16, 0.168, -0.234], [s * 0.179, 0.34, -0.252], [s * 0.175, 0.462, -0.281]], 0.018);
+    spar(M.metal, [[s * 0.051, 0.043, -0.245], [s * 0.143, 0.155, -0.248],
+      [s * 0.162, 0.28, -0.265], [s * 0.176, 0.45, -0.294]], 0.006);
+    part(g, beveledBoxGeo(0.018, 0.119, 0.026), M.metal, s * 0.077, 0.495, -0.276, -0.19);
+    part(g, beveledBoxGeo(0.069, 0.014, 0.225, 0.005), seat, s * 0.265, 0.162, -0.006);
+    part(g, new THREE.CylinderGeometry(0.016, 0.016, 0.029, 12), M.metal, s * 0.265, -0.046, -0.019, 0, 0, Math.PI / 2);
+  }
+  part(g, beveledBoxGeo(0.295, 0.115, 0.065, 0.028), shell, 0, 0.56, -0.269, -0.12);
+  part(g, beveledBoxGeo(0.277, 0.107, 0.066, 0.028), seat, 0, 0.558, -0.246, -0.12);
+  part(g, beveledBoxGeo(0.16, 0.04, 0.035), shell, 0, 0.477, -0.298);
+  for (const x of [-0.038, 0, 0.038]) part(g, new THREE.BoxGeometry(0.016, 0.024, 0.004),
+    variant ? M.blueTrim : M.orangeTrim, x, 0.477, -0.317, 0, 0, -0.37);
+  for (let i = 0; i < 5; i++) part(g, beveledBoxGeo(0.254, 0.012, 0.023, 0.005),
+    shell, 0, 0.116 + i * 0.019, -0.245);
   part(g, beveledBoxGeo(0.3, 0.04, 0.32, 0.009), shell, 0, -0.077, -0.037);
   part(g, beveledBoxGeo(0.073, 0.288, 0.042), shell, 0, 0.05, -0.224, -0.1);
   part(g, beveledBoxGeo(0.265, 0.057, 0.024), shell, 0, 0.159, -0.236);
@@ -100,7 +124,10 @@ function officeChair(g, M, variant) {
     const x = Math.cos(a), z = Math.sin(a);
     part(g, new THREE.BoxGeometry(0.295, 0.032, 0.042), shell, x * 0.135, -0.37, z * 0.135, 0, -a, -0.26);
     part(g, new THREE.BoxGeometry(0.032, 0.061, 0.033), shell, x * 0.268, -0.427, z * 0.268);
-    part(g, new THREE.CylinderGeometry(0.036, 0.036, 0.054, 10), shell, x * 0.268, -0.464, z * 0.268, Math.PI / 2, 0, a);
+    for (const s of [-1, 1]) {
+      part(g, new THREE.CylinderGeometry(0.036, 0.036, 0.019, 12), shell,
+        x * 0.268 - s * z * 0.02, -0.464, z * 0.268 + s * x * 0.02, Math.PI / 2, -a);
+    }
   }
 }
 
@@ -178,27 +205,40 @@ function deviceLabel(kind) {
 
 function foliage(g, M, variant) {
   const y = -PROPS.plant.half[1];
-  part(g, lathe([[0, 0], [0.127, 0], [0.13, 0.008], [0.163, 0.289],
-    [0.17, 0.296], [0.17, 0.317], [0.167, 0.32], [0.153, 0.32], [0.15, 0.281]]), M.plantPot, 0, y);
-  part(g, new THREE.CircleGeometry(0.156, 18), pm('soil', { color: 0x31271f, roughness: 1 }), 0, y + 0.297, 0, -Math.PI / 2);
+  const glaze = pm('glaze' + variant, { color: [0xe3d3b9, 0x385063, 0xa96441][variant], roughness: 0.29 });
+  part(g, lathe([[0, 0], [0.127, 0], [0.13, 0.008], [0.133, 0.028], [0.163, 0.289]], 48), glaze, 0, y);
+  part(g, lathe([[0.163, 0.289], [0.17, 0.296], [0.17, 0.317], [0.167, 0.32],
+    [0.153, 0.32], [0.15, 0.281]], 48), M.plantPot, 0, y);
+  const soil = pm('soil', { color: 0x31271f, roughness: 1 });
+  part(g, new THREE.CircleGeometry(0.156, 48), soil, 0, y + 0.297, 0, -Math.PI / 2);
+  const stone = pm('soilStone', { color: 0x76604d, roughness: 0.91 });
+  const pebble = new THREE.IcosahedronGeometry(1, 0);
+  for (let i = 0; i < 46; i++) {
+    const a = i * 2.4, r = Math.sqrt(i / 46) * 0.145;
+    part(g, pebble, i % 4 ? soil : stone, r * Math.cos(a), y + 0.297, r * Math.sin(a), 0, a)
+      .scale.set(0.009 + 0.004 * Math.cos(a), 0.006, 0.014);
+  }
+  for (const [h, r] of [[0.04, 0.135], [0.055, 0.137], [0.275, 0.162]]) {
+    part(g, new THREE.TorusGeometry(r, 0.0025, 6, 48), M.metal, 0, y + h, 0, Math.PI / 2);
+  }
   // Alternate tall centre leaves with outward, drooping fronds. Each strip
   // has a raised, twisting midrib and a pointed silhouette from both sides.
   for (let i = 0; i < 15; i++) {
     const a = i * 2.4 + variant;
     const height = 0.25 + i * 0.017 + 0.03 * Math.sin(a);
-    const reach = 0.19 - 0.01 * i;
+    const reach = 0.226 - 0.012 * i + 0.019 * Math.cos(a);
     const geo = new THREE.PlaneGeometry(1, 1, 2, 7);
     const pos = geo.attributes.position;
     for (let k = 0; k < pos.count; k++) {
       const u = pos.getX(k) * 2, t = pos.getY(k) + 0.5;
       const blade = Math.sin(Math.PI * t) ** 0.82;
-      const twist = u * 0.052 * blade;
+      const twist = u * (variant === 1 ? 0.043 : 0.066) * blade;
       pos.setXYZ(k, twist * Math.cos(t + a * 0.2),
         t * height + reach * Math.sin(t * Math.PI) * 0.75,
         0.026 + reach * t * t + (1 - Math.abs(u)) * 0.018 * blade + twist * Math.sin(t + a * 0.2));
     }
     geo.computeVertexNormals();
-    part(g, geo, i % 3 ? M.leafDark : M.leaf, 0, y + 0.29, 0, 0, a);
+    part(g, geo, leafFinish(i % 3 === 0), 0, y + 0.29, 0, 0, a);
   }
 }
 
@@ -208,14 +248,20 @@ function model(type, variant) {
     part(g, bevel ? beveledBoxGeo(w, h, d, bevel) : new THREE.BoxGeometry(w, h, d), mat, x, y, z, rx, 0, rz);
   const black = M.blackPlastic;
   switch (type) {
+    case 'desk': workstation(g, M, variant, part); break;
+    case 'disc': compactDisc(g, M, part); break;
+    case 'succulent':
+      foliage(g, M, variant);
+      g.scale.setScalar(0.43);
+      break;
     case 'keyboard': {
       box(black, 0.46, 0.026, 0.16, 0, -0.012, 0, 0.005);
       for (let i = 0; i < 5; i++) {
         box(black, 0.438, 0.012, 0.026, 0, 0.007, (i - 2) * 0.028);
       }
       part(g, new THREE.PlaneGeometry(0.434, 0.138), keycaps(variant % 2), 0, 0.0132, 0, -Math.PI / 2);
-      // Desk variants count the two north seats, then the two south seats.
-      if (variant === 1 || variant === 2) g.rotation.y = Math.PI;
+      for (let j = 0; j < 3; j++) box(j === 0 ? M.lightPanel : M.metal, 0.008, 0.0016, 0.003, 0.18 + j * 0.014, 0.002, -0.074);
+      box(variant % 2 ? M.orangeTrim : M.blueTrim, 0.433, 0.002, 0.002, 0, -0.006, 0.08);
       break;
     }
     case 'mug': {
@@ -223,6 +269,8 @@ function model(type, variant) {
       part(g, lathe([[0, -0.055], [0.034, -0.055], [0.039, -0.052], [0.042, -0.043],
         [0.045, 0.053], [0.043, 0.055], [0.041, 0.053], [0.039, 0.023]], 20), porcelain);
       part(g, new THREE.CircleGeometry(0.041, 20), pm('coffee', { color: 0x341e12, roughness: 0.1 }), 0, 0.038, 0, -Math.PI / 2);
+      for (const h of [-0.037, -0.031]) part(g, new THREE.TorusGeometry(0.042, 0.0013, 5, 28), M.metal, 0, h, 0, Math.PI / 2);
+      part(g, new THREE.CylinderGeometry(0.0441, 0.0435, 0.024, 24, 1, true, -1.02, 2.04), variant % 2 ? M.logoAuto : M.logoDjb, 0, 0.009);
       part(g, new THREE.TorusGeometry(0.03, 0.007, 7, 14, Math.PI), porcelain, 0.041, 0, 0, 0, 0, -Math.PI / 2);
       break;
     }
@@ -245,6 +293,8 @@ function model(type, variant) {
       box(M.metal, 0.34, 0.017, 0.24, 0, -0.016, 0.018, 0.004);
       box(M.greyPlastic, 0.108, 0.002, 0.058, 0, -0.007, 0.099, 0.0006);
       part(g, new THREE.PlaneGeometry(0.312, 0.131), keycaps(false), 0, -0.0069, -0.006, -Math.PI / 2);
+      for (const x of [-0.12, 0.12]) part(g, new THREE.CylinderGeometry(0.006, 0.006, 0.063, 10), M.chrome, x, -0.006, -0.094, 0, 0, Math.PI / 2);
+      box(M.lightPanel, 0.012, 0.0018, 0.001, 0.136, -0.015, 0.138);
       // Rotate the lid upwards around its rear hinge, display toward +Z.
       const lid = new THREE.Group();
       lid.position.set(0, -0.006, -0.095);
@@ -260,7 +310,15 @@ function model(type, variant) {
       part(g, new THREE.PlaneGeometry(0.57, 0.321), M.screens[variant], 0, 0.067, 0.0114);
       box(M.darkMetal, 0.062, 0.29, 0.033, 0, -0.086, -0.045, 0.004);
       box(M.darkMetal, 0.23, 0.014, 0.167, 0, -0.233, 0, 0.003);
-      box(M.darkMetal, 0.041, 0.005, 0.002, 0, -0.102, 0.0115);
+      box(M.metal, 0.572, 0.005, 0.003, 0, -0.11, 0.0115);
+      box(M.lightPanel, 0.008, 0.0026, 0.002, 0.253, -0.102, 0.0115);
+      box(black, 0.044, 0.017, 0.023, 0, 0.24, 0, 0.004);
+      part(g, new THREE.CylinderGeometry(0.005, 0.005, 0.004, 12), M.chrome, 0, 0.24, 0.012, Math.PI / 2);
+      part(g, new THREE.PlaneGeometry(0.069, 0.017), variant % 2 ? M.logoAuto : M.logoDjb, 0, -0.101, 0.0119);
+      for (const x of [-0.105, 0.105]) part(g, new THREE.PlaneGeometry(0.076, 0.127), M.vent, x, 0.04, -0.0312, 0, Math.PI);
+      part(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.08, -0.036, -0.02), new THREE.Vector3(0.065, -0.17, -0.055),
+        new THREE.Vector3(0.005, -0.19, -0.047)]), 9, 0.003, 5), black);
       break;
     }
     case 'extinguisher': {
@@ -292,11 +350,71 @@ function model(type, variant) {
       box(black, 0.36, 0.1, 0.016, -0.056, 0.022, 0.239, 0.003);
       box(M.greyPlastic, 0.34, 0.014, 0.043, -0.056, -0.02, 0.257, 0.003);
       box(M.whitePlastic, 0.4, 0.01, 0.2, 0, 0.179, -0.08);
+      box(M.greyPlastic, 0.55, 0.078, 0.014, 0, -0.139, 0.243, 0.005);
+      box(black, 0.163, 0.018, 0.016, 0, -0.12, 0.25, 0.004);
+      part(g, new THREE.PlaneGeometry(0.191, 0.112), M.blueprint, -0.046, -0.011, 0.256, -Math.PI / 2);
+      for (let i = 0; i < 4; i++) box(i ? black : M.lightPanel, 0.013, 0.011, 0.005, 0.147 + i * 0.023, 0.089, 0.241);
       part(g, new THREE.PlaneGeometry(0.1, 0.05), deviceLabel('printer'), 0.18, 0.134, 0.241);
       break;
     }
   }
   return g;
+}
+
+// Object-local contact points are shared by both the first-person gloves
+// and the remote rig. Wide items are held at their near edge, small ones
+// in the right hand, so the center of the screen stays usable.
+const carry = {
+  // camera-space center, pitch, yaw, right grip, optional left grip
+  desk: [[0, -0.544, -1.535], 0.19, -0.05, [0.255, 0.348, 0.376], [-0.255, 0.348, 0.376]],
+  chair: [[0.195, -0.28, -1.05], 0.15, -1.22, [0.263, 0.134, 0.035], [-0.263, 0.134, 0.035]],
+  plant: [[0.283, -0.092, -0.947], 0.2, -0.23, [0.148, -0.236, 0.013], [-0.148, -0.236, 0.013]],
+  succulent: [[0.17, -0.081, -0.499], 0.19, 0, [0.062, -0.111, 0]],
+  disc: [[0.126, -0.081, -0.374], 0.64, -0.13, [0.053, 0, 0.006]],
+  keyboard: [[0.012, -0.172, -0.551], 0.38, -0.119, [0.211, -0.012, 0.027], [-0.211, -0.012, 0.027]],
+  laptop: [[0.092, -0.235, -0.637], 0.125, -0.26, [0.158, -0.022, 0.069], [-0.158, -0.022, 0.069]],
+  monitor: [[0.125, -0.296, -0.827], -0.11, -0.27, [0.281, -0.067, 0], [-0.281, -0.067, 0]],
+  printer: [[0.012, -0.254, -0.933], 0.09, -0.22, [0.278, -0.028, 0.171], [-0.278, -0.028, 0.171]],
+  mug: [[0.144, -0.112, -0.376], 0.13, -0.38, [0.044, 0, 0.012]],
+  bin: [[0.026, -0.268, -0.76], 0.33, -0.23, [0.153, 0.083, 0.021], [-0.153, 0.083, 0.021]],
+  extinguisher: [[0.171, -0.195, -0.695], 0.15, -0.54, [0.067, -0.011, 0], [-0.061, 0.125, 0.011]],
+  phone: [[0.11, -0.124, -0.462], 0.35, -0.29, [0.088, -0.021, 0.035], [-0.094, -0.021, 0.035]],
+  stapler: [[0.125, -0.104, -0.383], 0.27, 0.35, [0.033, -0.006, 0]],
+};
+
+export function carryPoints(type) {
+  const [, , , right, left] = carry[type];
+  return { right, left };
+}
+
+export function carryView(type, variant, sleeve) {
+  const vm = new THREE.Group(), item = buildPropMesh(type, variant);
+  const [offset, pitch, yaw, right, left] = carry[type];
+  item.rotation.set(pitch, yaw, 0);
+  vm.add(item);
+  // Compress the view-only depth of oversized objects while keeping the
+  // gloves life-size. Their geometry and impact volume in the room are unchanged.
+  const scale = type === 'desk' ? 0.61 : PROPS[type].heavy || type === 'plant' ? 0.81 : 1;
+  item.scale.setScalar(scale);
+  vm.position.set(...offset).multiplyScalar(scale);
+  vm.userData.base = vm.position.clone();
+  vm.userData.weapon = item;
+  const hands = [];
+  for (const point of [right, left]) {
+    if (!point) continue;
+    const shaped = type === 'disc' || type === 'plant' || type === 'succulent';
+    const hand = glovedHand(shaped ? type : 'support', !shaped, sleeve);
+    const side = point === right ? 1 : -1;
+    if (hand.userData.side !== side) hand.scale.x *= -1;
+    hand.userData.side = side;
+    hand.scale.divideScalar(scale);
+    hand.position.set(...point);
+    hand.rotation.x = shaped ? 0 : -pitch * 0.67;
+    item.add(hand);
+    hands.push(hand);
+  }
+  attachSleeves(vm, hands);
+  return vm;
 }
 
 // Merges a prop's parts into one mesh per material to keep draw calls low.
@@ -305,12 +423,73 @@ export function compactProp(group) {
   const batch = new StaticBatch(), out = new THREE.Group();
   group.updateMatrixWorld(true);
   group.traverse(o => { if (o.isMesh) batch.add(o.geometry, o.material, o.matrixWorld); });
-  for (const m of batch.build(out)) m.matrixAutoUpdate = true;
+  for (const m of batch.build(out)) {
+    m.matrixAutoUpdate = true;
+    if (m.material.transparent) m.castShadow = false;
+  }
   return out;
+}
+
+// Distant silhouettes use one vertex-coloured draw per finish. Keep the
+// illuminated displays, upholstery and desk edges legible across the room.
+const proxies = new Map();
+function farProp(item) {
+  const { propType: type, variant: v } = item.userData;
+  const key = type + ':' + v;
+  if (proxies.has(key)) return proxies.get(key);
+  const g = new THREE.Group();
+  const box = (color, w, h, d, x = 0, y = 0, z = 0) =>
+    part(g, new THREE.BoxGeometry(w, h, d), pm('lod' + color, { color }), x, y, z);
+  const black = 0x242b35, metal = 0x65727e;
+  if (type === 'chair') {
+    const fabric = v ? 0x435786 : 0x915e3a;
+    box(fabric, 0.49, 0.08, 0.46, 0, -0.02);
+    box(fabric, 0.424, 0.457, 0.076, 0, 0.262, -0.212).rotation.x = -0.14;
+    box(black, 0.281, 0.119, 0.065, 0, 0.551, -0.267);
+    box(black, 0.065, 0.394, 0.065, 0, -0.248);
+    box(black, 0.51, 0.063, 0.059, 0, -0.451);
+    box(black, 0.059, 0.063, 0.51, 0, -0.451);
+    for (const x of [-0.26, 0.26]) box(black, 0.055, 0.042, 0.226, x, 0.141);
+  } else if (type === 'desk') {
+    box(v ? 0x694930 : 0xb99068, 1.59, 0.055, 0.794, 0, 0.347);
+    box(black, 0.23, 0.49, 0.47, 0.545, -0.135, 0.041);
+    box(v ? black : 0x8c939b, 0.313, 0.55, 0.55, -0.53, -0.06);
+    for (const x of [-0.74, 0.74]) for (const z of [-0.24, 0.24]) box(black, 0.064, 0.7, 0.067, x, -0.02, z);
+    box(black, 0.77, 0.007, 0.36, 0.061, 0.379, 0.184);
+    box(metal, 0.026, 0.42, 0.021, -0.641, 0.577, -0.084).rotation.z = -0.37;
+    box(v ? 0x347bd6 : 0xf37421, 0.14, 0.093, 0.126, -0.468, 0.837, -0.084);
+    box(0xffecc9, 0.13, 0.026, 0.115, -0.468, 0.785, -0.084);
+  } else if (type === 'monitor') {
+    box(black, 0.584, 0.347, 0.026, 0, 0.062);
+    box([0x647586, 0x384353, 0x233440, 0xb1babc, 0x7d8f9a, 0x414459][v], 0.57, 0.32, 0.003, 0, 0.067, 0.014);
+    box(black, 0.061, 0.24, 0.036, 0, -0.115, -0.024);
+    box(black, 0.224, 0.014, 0.16, 0, -0.232);
+  } else if (type === 'plant' || type === 'succulent') {
+    const k = type === 'plant' ? 1 : 0.43;
+    part(g, new THREE.CylinderGeometry(0.165*k, 0.13*k, 0.317*k, 9), materials().greyPlastic, 0, -0.241*k);
+    for (let j = 0; j < 5; j++) {
+      const a = j * 2.4;
+      part(g, new THREE.ConeGeometry(0.079*k, 0.449*k, 4), materials().leaf,
+        0.086*k*Math.sin(a), 0.122*k, 0.086*k*Math.cos(a), 0.385*Math.cos(a), 0, -0.385*Math.sin(a));
+    }
+  } else {
+    const [x, y, z] = PROPS[type].half;
+    if (['mug', 'bin', 'extinguisher', 'disc'].includes(type)) {
+      const color = { mug: v % 2 ? 0xb55327 : 0x34669a, bin: black, extinguisher: 0xb31a12, disc: 0xcecee3 }[type];
+      part(g, new THREE.CylinderGeometry(x, x, y * 2, 16), pm('lod' + color, { color }));
+    } else {
+      box(type === 'printer' || (type === 'keyboard' && v % 2) ? 0xbcc4c5 : black, x*2, y*2, z*2);
+      if (type === 'laptop') box(metal, x*2, 0.22, 0.009, 0, 0.115, -z).rotation.x = -0.15;
+    }
+  }
+  const proxy = distantPickup(g, key);
+  proxies.set(key, proxy);
+  return proxy;
 }
 
 // Repeated desk items share one draw per finish, including in the depth and
 // shadow passes. The simulation still owns one independent transform per item.
+const contactPlane = new THREE.PlaneGeometry(1, 1), contact = new THREE.Object3D();
 export class PropInstances extends THREE.Group {
   constructor() {
     super();
@@ -324,6 +503,7 @@ export class PropInstances extends THREE.Group {
     for (const mesh of this.children) mesh.dispose(); // release instance buffers only
     this.clear();
     this.batches.length = 0;
+    this.contacts = null;
   }
 
   rebuild(props) {
@@ -346,26 +526,64 @@ export class PropInstances extends THREE.Group {
         this.add(mesh);
         return mesh;
       });
-      this.batches.push({ items, parts });
+      const far = farProp(items[0]);
+      const proxy = new THREE.InstancedMesh(far.geometry, far.material, items.length);
+      proxy.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      proxy.frustumCulled = false;
+      proxy.castShadow = proxy.receiveShadow = true;
+      this.add(proxy);
+      const type = items[0].userData.propType;
+      const threshold = type === 'desk' || type === 'monitor' ? 15 : type === 'chair' ? 12 : 7;
+      this.batches.push({ items, parts, proxy, threshold });
     }
+    const shadows = new THREE.InstancedMesh(contactPlane, materials().contactShadow, props.size ?? props.length);
+    shadows.frustumCulled = false;
+    shadows.renderOrder = 1;
+    this.add(shadows);
+    this.contacts = shadows;
+    this.syncContacts(props);
+  }
+
+  syncContacts(props) {
+    if (!this.contacts) return;
+    let n = 0;
+    for (const p of props.values()) {
+      if (p.state !== 'rest') continue;
+      const [x, y, z] = PROPS[p.type].half;
+      contact.position.set(p.x, p.y - y + (p.y - y < 0.01 ? 0.011 : 0.001), p.z);
+      contact.rotation.set(-Math.PI / 2, 0, -p.ry);
+      contact.scale.set(x * 2.65 + 0.045, z * 2.65 + 0.045, 1);
+      contact.updateMatrix();
+      this.contacts.setMatrixAt(n++, contact.matrix);
+    }
+    this.contacts.count = n;
+    this.contacts.instanceMatrix.needsUpdate = true;
   }
 
   update(camera, shadows) {
     camera.updateMatrixWorld();
     this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.clip);
-    // Prop radii are below one metre. Allow extra room for offscreen shadows.
-    this.bounds.radius = shadows ? 4 : 1;
-    for (const { items, parts } of this.batches) {
-      let count = 0;
+    this.bounds.radius = shadows ? 4 : 1.4;
+    for (const { items, parts, proxy, threshold } of this.batches) {
+      let count = 0, farCount = 0;
       for (const item of items) {
         if (!item.visible) continue;
         this.bounds.center.copy(item.position);
         if (!this.frustum.intersectsSphere(this.bounds)) continue;
         item.updateMatrix();
+        const range = threshold + (item.userData.far ? -0.45 : 0.45);
+        item.userData.far = item.position.distanceToSquared(camera.position) > range * range;
+        if (item.userData.far) {
+          proxy.setMatrixAt(farCount++, item.matrix);
+          continue;
+        }
         for (const part of parts) part.setMatrixAt(count, item.matrix);
         count++;
       }
+      proxy.count = farCount;
+      proxy.visible = farCount > 0;
+      if (farCount) proxy.instanceMatrix.needsUpdate = true;
       for (const part of parts) {
         part.count = count;
         part.visible = count > 0;
@@ -376,33 +594,39 @@ export class PropInstances extends THREE.Group {
 }
 
 function overlapsBox(px, py, pz, hx, hy, hz, b) {
-  return Math.abs(px - b.x) < hx + b.hx && Math.abs(py - b.y) < hy + b.hy && Math.abs(pz - b.z) < hz + b.hz;
+  // A resting face must not become a side impact due to floating-point rounding.
+  return Math.abs(px - b.x) < hx + b.hx - 1e-6 && Math.abs(py - b.y) < hy + b.hy - 1e-6 &&
+    Math.abs(pz - b.z) < hz + b.hz - 1e-6;
 }
 
 // Axis-separated AABB physics. Props tumble visually but collide as upright boxes.
 export function stepProp(p, dt, colliders, bounds) {
   const [hx0, hy, hz0] = PROPS[p.type].half;
-  const hr = Math.max(hx0, hz0);
+  const c = Math.abs(Math.cos(p.ry)), s = Math.abs(Math.sin(p.ry));
+  const hx = p.type === 'disc' ? hx0 : hx0 * c + hz0 * s;
+  const hz = p.type === 'disc' ? hz0 : hz0 * c + hx0 * s;
   let grounded = false;
-  p.vy -= GRAVITY * dt;
+  const disc = p.type === 'disc';
+  const glide = disc ? Math.min(0.66, Math.hypot(p.vx, p.vz) * 0.032) : 0;
+  p.vy -= GRAVITY * (1 - glide) * dt;
 
   p.x += p.vx * dt;
   for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hr, hy, hr, b)) continue;
-    p.x = b.x + Math.sign(p.x - b.x || 1) * (b.hx + hr + 0.001);
+    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
+    p.x = b.x + Math.sign(p.x - b.x || 1) * (b.hx + hx + 0.001);
     p.vx *= -0.35; p.vz *= 0.8;
     p.bounced = true;
   }
   p.z += p.vz * dt;
   for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hr, hy, hr, b)) continue;
-    p.z = b.z + Math.sign(p.z - b.z || 1) * (b.hz + hr + 0.001);
+    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
+    p.z = b.z + Math.sign(p.z - b.z || 1) * (b.hz + hz + 0.001);
     p.vz *= -0.35; p.vx *= 0.8;
     p.bounced = true;
   }
   p.y += p.vy * dt;
   for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hr, hy, hr, b)) continue;
+    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
     if (p.vy <= 0 && p.y > b.y) { p.y = b.y + b.hy + hy; grounded = true; }
     else { p.y = b.y - b.hy - hy - 0.001; }
     p.vy = Math.abs(p.vy) > 2.5 ? -p.vy * 0.28 : 0;
@@ -413,16 +637,22 @@ export function stepProp(p, dt, colliders, bounds) {
     grounded = true;
   }
   if (p.y + hy > CEILING) { p.y = CEILING - hy; p.vy = -Math.abs(p.vy) * 0.3; }
-  p.x = Math.max(bounds.minX + hr, Math.min(bounds.maxX - hr, p.x));
-  p.z = Math.max(bounds.minZ + hr, Math.min(bounds.maxZ - hr, p.z));
+  p.x = Math.max(bounds.minX + hx, Math.min(bounds.maxX - hx, p.x));
+  p.z = Math.max(bounds.minZ + hz, Math.min(bounds.maxZ - hz, p.z));
 
   if (grounded) {
     const f = Math.pow(0.02, dt);
     p.vx *= f; p.vz *= f;
     p.spin *= f;
   }
-  p.rx += p.spin * dt;
-  p.rz += p.spin * 0.6 * dt;
+  if (disc) {
+    p.ry += p.spin * dt;
+    p.rx = Math.sin(p.ry) * 0.065;
+    p.rz = Math.cos(p.ry) * 0.095;
+  } else {
+    p.rx += p.spin * dt;
+    p.rz += p.spin * 0.6 * dt;
+  }
   if (grounded && Math.hypot(p.vx, p.vy, p.vz) < 0.5) {
     p.vx = p.vy = p.vz = 0;
     p.spin = 0; p.rx = 0; p.rz = 0;

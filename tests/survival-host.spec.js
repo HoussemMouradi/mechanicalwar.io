@@ -168,3 +168,76 @@ test('local and remote movement messages cannot overwrite authoritative survival
   a.alive = false; host.tick(0.05);
   expect(a.alive).toBe(false);
 });
+
+function showroom() {
+  const match = fixture();
+  const { host, a } = match;
+  host.world.gunSpots.push({ type: 'plus', x: 0, y: 1.45, z: 0 });
+  host.seed();
+  host.handle(a.id, { type: 'pickup', id: 'g0' });
+  return match;
+}
+
+test('206 Plus validates ownership, sweeps targets, respects allies and restocks only in the showroom', () => {
+  const { host, a, b, friend, messages } = showroom();
+  expect(a.primary).toBe('plus');
+  const drive = { type: 'drive', dir: [1, 0, 0] };
+  host.handle(b.id, drive);
+  host.handle(a.id, { ...drive, dir: [0, NaN, 0] });
+  host.handle(a.id, { type: 'hit', t: b.id, w: 'plus', dmg: 240 });
+  expect(b.hp).toBe(100);
+  expect(host.cars.size).toBe(0);
+  host.handle(a.id, drive);
+  host.handle(a.id, drive);
+  expect(host.cars.size).toBe(1);
+  host.simulateCars(0.05);
+  expect(host.welcome(friend).cars[0].distance).toBeCloseTo(1.2);
+  host.simulateCars(0.25);
+  expect(b.alive).toBe(false);
+  expect(friend.hp).toBe(100);
+  expect(a.alive).toBe(true);
+  expect(host.cars.size).toBe(0);
+  expect(messages.some(m => m.type === 'kill' && m.w === 'plus')).toBe(true);
+  host.simulateCars(2.4);
+  a.x = -12;
+  host.handle(a.id, drive);
+  expect(a.primary).toBeNull();
+  expect(host.guns.size).toBe(0);
+  host.simulateCars(44);
+  expect(host.guns.size).toBe(0);
+  host.simulateCars(1);
+  expect(host.guns.get('g0')).toMatchObject({ x: 0, z: 0, ammo: 1, res: 1, heldBy: null });
+});
+
+test('206 Plus cannot pass through thin cover or migrate into an inventory', () => {
+  const { host, a, b, messages } = showroom();
+  host.world.colliders.push({ x: 1.5, y: 1.7, z: 0, hx: 0.02, hy: 1.7, hz: 4, glass: true });
+  host.handle(a.id, { type: 'drive', dir: [1, 0, 0] });
+  host.simulateCars(0.25);
+  expect(messages.find(m => m.type === 'crash').p[0]).toBeCloseTo(1.24, 2);
+  expect(b.hp).toBe(100);
+  a.z = 17;
+  host.handle(a.id, { type: 'drop', ammo: 15, res: 25 });
+  expect(host.guns.size).toBe(0);
+  host.simulateCars(45);
+  host.restorePrimary(b, { type: 'plus', ammo: 99, res: 99 });
+  expect(b.primary).toBeNull();
+  expect(host.guns.get('g0').z).toBe(0);
+  host.restartMatch();
+  expect(host.cars.size).toBe(0);
+  expect(host.guns.size).toBe(1);
+});
+
+test('a prop released beside a wall stays on the same side and clears the wall', () => {
+  const { host, a } = fixture();
+  host.world.colliders.push({ x: 0.35, y: 1.5, z: 0, hx: 0.03, hy: 1.5, hz: 4 });
+  for (const [type, half] of [['desk', 0.795], ['disc', 0.067]]) {
+    const prop = { id: type, type, ry: 0, state: 'held', heldBy: a.id };
+    host.props.set(type, prop);
+    a.propId = type;
+    host.handle(a.id, { type: 'throw', id: type, p: [1, 1.35, 0], v: [12, 0, 0], spin: 3 });
+    expect(prop.state).toBe('fly');
+    expect(prop.x + half).toBeLessThan(0.32);
+    expect(prop.y).toBeGreaterThan(0);
+  }
+});

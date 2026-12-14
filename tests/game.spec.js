@@ -282,3 +282,162 @@ test('two tabs share the one room: first hosts, second joins and can shoot', asy
   await b.evaluate(() => window.mw.game.renderNow());
   expect(errors.all || errors).toEqual([]);
 });
+
+test('206 Plus showroom, flight, hand exchange and return are shared by both players', async ({ context }) => {
+  test.setTimeout(120000);
+  const a = await context.newPage(), b = await context.newPage();
+  const hostErrors = collectErrors(a), guestErrors = collectErrors(b);
+  await mockPeer(a); await mockPeer(b);
+  await enterOffice(a);
+  await enterOffice(b, { team: 2, char: 'intern', name: 'Driver' });
+  await a.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pos.set(0, 0, -11);
+    g.worker?.terminate(); clearInterval(g.tickTimer);
+    g.host.tick(0);
+  });
+  const result = await b.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pos.set(0, 0, 2); g.me.yaw = 0; g.me.pitch = -0.084;
+    g.updateCamera(1); g.netTick(0);
+    const prize = [...g.guns.values()].filter(item => item.type === 'plus');
+    return [prize.length, prize[0].x, prize[0].z, g.interactTarget()?.o.type];
+  });
+  expect(result).toEqual([1, 0, 0, 'plus']);
+  await expect.poll(() => a.evaluate(() => [...window.mw.game.host.players.values()].find(p => p.team === 2)?.z)).toBeCloseTo(2);
+  await b.keyboard.press('KeyE');
+  await expect.poll(() => b.evaluate(() => window.mw.game.curType())).toBe('plus');
+  await b.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pitch = 0; g.updateCamera(1); g.wep.drawT = 0;
+    g.fire(); g.startReload(); g.updateWeapon(1.44); g.updateViewmodel(1 / 60);
+  });
+  await expect.poll(() => a.evaluate(() => window.mw.game.cars.size)).toBe(1);
+  await expect.poll(() => b.evaluate(() => window.mw.game.cars.size)).toBe(1);
+  const hands = await b.evaluate(() => {
+    const g = window.mw.game, parts = g.vm.userData.weapon.userData.parts;
+    const swapped = parts.spare.visible && !parts.mag.visible && parts.leftHand.position.distanceTo(parts.leftHand.userData.base) > 0.05;
+    g.updateWeapon(2.4); g.updateViewmodel(1 / 60);
+    return [swapped, parts.mag.visible, parts.spare.visible, g.curItem().ammo, g.curItem().res];
+  });
+  expect(hands).toEqual([true, true, false, 1, 0]);
+  await a.evaluate(() => {
+    const g = window.mw.game;
+    for (let i = 0; i < 15; i++) g.host.tick(0.05);
+    g.renderNow();
+  });
+  await expect.poll(() => b.evaluate(() => [window.mw.game.cars.size, window.mw.game.me.kills])).toEqual([0, 1]);
+  await b.evaluate(() => window.mw.game.dropCurrent());
+  await expect.poll(() => a.evaluate(() => !!window.mw.game.host.showroom)).toBe(true);
+  await a.evaluate(() => window.mw.game.host.simulateCars(45));
+  await expect.poll(() => b.evaluate(() => window.mw.game.world.prizeAvailable)).toBe(true);
+  expect([...hostErrors, ...guestErrors]).toEqual([]);
+});
+
+test('workstations, chairs, discs, monitors and both types of plants can be aimed at, carried and thrown', async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const records = await page.evaluate(async () => {
+    const g = window.mw.game, { me, host } = g;
+    const { PROPS } = await import('/src/config.js');
+    g.disposed = true; g.worker?.terminate(); clearInterval(g.tickTimer);
+    const props = [...g.props.values()];
+    const report = [];
+    for (const type of ['disc', 'succulent', 'monitor', 'chair', 'plant', 'desk']) {
+      const o = props.find(item => item.type === type && (type === 'plant' ? item.x === -11.25 : item.z > 6 && item.z < 8));
+      const x = o.x, z = o.z;
+      me.pos.set(x, 0, type === 'plant' ? z - 1.7 : type === 'chair' ? z - 1.1 : 5.93);
+      me.yaw = Math.PI;
+      me.pitch = Math.atan2(o.y - 1.64, z - me.pos.z);
+      g.updateCamera(1);
+      host.tick(0);
+      const target = g.interactTarget()?.o.type;
+      if (target !== type) throw Error(type + ' reticle selected ' + target);
+      g.interact();
+      if (me.prop?.id !== o.id || o.mesh.visible || g.world.colliders.some(b => b.propId === o.id)) throw Error('Pickup failed for ' + type);
+      g.wep.drawT = 0;
+      g.touchAction('fire', true); g.updateWeapon(1.05); g.updateViewmodel(1 / 60);
+      const arms = g.vm.userData.arms.length;
+      const charge = g.wep.charge;
+      const falling = type === 'desk' ? props.some(p => p.type === 'keyboard' && p.state === 'fly') : false;
+      me.yaw = 0; me.pitch = 0; g.updateCamera(1);
+      g.touchAction('fire', false);
+      const flight = host.props.get(o.id);
+      if (me.prop || flight.state !== 'fly' || !o.mesh.visible) throw Error('Throw failed for ' + type);
+      const angle = flight.ry;
+      host.simulateProps(0.05);
+      if (type === 'disc' && flight.ry === angle) throw Error('Disc did not spin');
+      for (let j = 0; j < 380 && flight.state === 'fly'; j++) host.simulateProps(1 / 60);
+      const cover = g.world.colliders.filter(b => b.propId === o.id);
+      report.push({ type, arms, charge, falling, state: o.state, moved: Math.hypot(o.x-x, o.z-z) > 1,
+        solid: cover.length === (PROPS[type].solid ? 1 : 0) && (!cover.length || cover[0].z === o.z) });
+    }
+    const cd = props.find(obj => obj.type === 'disc' && obj.z < -6 && obj.z > -8);
+    me.pos.set(cd.x, 0, cd.z + 1.33);
+    host.tick(0); g.request({ type: 'grab', id: cd.id });
+    g.touchAction('fire', true); g.updateWeapon(0.42); g.setPaused(true);
+    g.releaseFire();
+    if (g.wep.charge !== 0 || !me.prop) throw Error('Paused throw leaked through');
+    g.setPaused(false);
+    g.touchAction('fire', true); g.touchAction('fire', false);
+    if (me.prop || cd.state !== 'fly') throw Error('Missed quick tap');
+    g.renderNow();
+    return report;
+  });
+  for (const r of records) expect(r).toMatchObject({
+    arms: ['disc', 'succulent'].includes(r.type) ? 1 : 2, charge: 1, falling: r.type === 'desk',
+    state: 'rest', moved: true, solid: true,
+  });
+  expect(errors).toEqual([]);
+});
+
+test('a late joiner sees the carried desk, falling equipment and restored cover after the throw', async ({ context }) => {
+  test.setTimeout(120000);
+  const a = await context.newPage(), b = await context.newPage();
+  const errors = [collectErrors(a), collectErrors(b)];
+  await mockPeer(a); await mockPeer(b);
+  await enterOffice(a);
+  const id = await a.evaluate(() => {
+    const g = window.mw.game, p = [...g.props.values()].find(p => p.type === 'desk');
+    g.disposed = true; g.worker?.terminate(); clearInterval(g.tickTimer);
+    g.me.pos.set(p.x, 0, p.z - 1.8);
+    g.host.tick(0);
+    g.request({ type: 'grab', id: p.id });
+    g.host.simulateProps(0.1);
+    return p.id;
+  });
+  // Capture the join packet as well as the rendered state. The rest of the
+  // fall can complete locally while the first frame is being compiled.
+  await b.addInitScript(() => {
+    const channel = new BroadcastChannel('mock-peer-broker');
+    channel.onmessage = ({ data: { data } }) => {
+      if (data?.type === 'welcome') window.joinProps = data.props;
+    };
+  });
+  await enterOffice(b, { team: 2, name: 'Observer' });
+  await b.waitForFunction(() => window.joinProps?.length);
+  const held = await b.evaluate(id => {
+    const g = window.mw.game, p = g.props.get(id), r = g.remotes.get(p.heldBy);
+    g.updateRemotes(0.01, performance.now());
+    return [p.state, p.mesh.visible, r?.propId, r?.rig.propKey,
+      g.world.colliders.some(box => box.propId === id),
+      window.joinProps.some(row => row[1] === 'keyboard' && row[7] === 'fly' && row[10] < 0),
+      [...g.props.values()].some(p => p.type === 'keyboard' && p.state === 'fly' && (p.vy < 0 || p.settled || p.y < 0.3))];
+  }, id);
+  expect(held).toEqual(['held', false, id, 'desk0', false, true, true]);
+  const pos = await a.evaluate(id => {
+    const g = window.mw.game;
+    g.me.yaw = Math.PI / 2; g.me.pitch = 0; g.updateCamera(1);
+    g.throwProp(0.85);
+    for (let i = 0; i < 250; i++) g.host.simulateProps(1 / 60);
+    const p = g.props.get(id);
+    return [p.x, p.y, p.z];
+  }, id);
+  await expect.poll(() => b.evaluate(id => {
+    const g = window.mw.game, p = g.props.get(id);
+    const cover = g.world.colliders.find(box => box.propId === id);
+    return [p.state, p.mesh.visible, cover?.x, p.y, cover?.z];
+  }, id)).toEqual(['rest', true, ...pos]);
+  expect(errors.flat()).toEqual([]);
+});

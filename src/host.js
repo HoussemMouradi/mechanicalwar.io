@@ -19,6 +19,8 @@ export class Host {
     this.supplyRespawns = new Map();
     this.grenades = new Map();
     this.nextGrenade = 0;
+    this.cars = new Map();
+    this.nextCar = 0;
     this.score = { 1: 0, 2: 0 };
     this.phase = 'live';
     this.phaseAt = 0;
@@ -30,6 +32,8 @@ export class Host {
     this.supplyRespawns.clear();
     this.grenades.clear();
     SUPPLY_SPOTS.forEach((s, i) => this.supplies.set('s' + i, { id: 's' + i, ...s }));
+    this.cars.clear();
+    this.showroom = null;
     this.guns.clear();
     this.world.gunSpots.forEach((s, i) => {
       const w = WEAPONS[s.type];
@@ -49,8 +53,13 @@ export class Host {
     this.game.apply(msg);
   }
 
+  carList() {
+    return [...this.cars.values()].map(({ id, by, origin, dir, distance }) => ({ id, by, origin, dir, distance }));
+  }
+
   gunList() { return [...this.guns.values()].map(g => [g.id, g.type, r2(g.x), r2(g.y), r2(g.z), g.heldBy, g.ammo, g.res]); }
-  propList() { return [...this.props.values()].map(p => [p.id, p.type, p.variant, r2(p.x), r2(p.y), r2(p.z), r2(p.ry), p.state, p.heldBy]); }
+  propList() { return [...this.props.values()].map(p => [p.id, p.type, p.variant, p.x, p.y, p.z, p.ry, p.state, p.heldBy,
+    ...(p.state === 'fly' ? [p.vx, p.vy, p.vz, p.spin, p.rx, p.rz] : [])]); }
   supplyList() { return [...this.supplies.values()].map(s => ({ id: s.id, kind: s.kind, p: [s.x, s.y, s.z] })); }
   grenadeList() { return [...this.grenades.values()].map(g => ({ id: g.id, kind: g.kind, p: [r2(g.x), r2(g.y), r2(g.z)], v: [r2(g.vx), r2(g.vy), r2(g.vz)], remaining: r2(g.remaining), smoking: !!g.smoking, radius: GRENADE[g.kind].radius })); }
   vitals(p) {
@@ -98,7 +107,7 @@ export class Host {
     return {
       type: 'welcome', you: { id: p.id, x: p.x, y: p.y, z: p.z, yaw: p.yaw },
       players: [...this.players.values()].map(q => this.meta(q)),
-      guns: this.gunList(), props: this.propList(), score: this.score, phase: this.phase,
+      guns: this.gunList(), cars: this.carList(), props: this.propList(), score: this.score, phase: this.phase,
       supplies: this.supplyList(), grenades: this.grenadeList(), vitals: this.vitals(p),
     };
   }
@@ -125,7 +134,9 @@ export class Host {
         this.updateMovement(p, m);
         break;
       }
+      case 'drive': this.launchCar(p, m); break;
       case 'fire': {
+        if (m.w === 'plus') return;
         if (!p.alive || this.phase !== 'live') return;
         this.cancelUse(p);
         this.game.net.broadcast({ ...m, by: from }, from);
@@ -158,6 +169,7 @@ export class Host {
   }
 
   restorePrimary(p, prim) {
+    if (prim.type === 'plus') return;
     const free = [...this.guns.values()].find(g => !g.heldBy && g.type === prim.type);
     if (!free) return;
     free.heldBy = p.id; p.gunId = free.id; p.primary = free.type;
@@ -177,6 +189,7 @@ export class Host {
     const b = this.world.bounds;
     p.x = clamp(+m.x, b.minX, b.maxX, p.x); p.y = clamp(+m.y, 0, 4, p.y); p.z = clamp(+m.z, b.minZ, b.maxZ, p.z);
     p.yaw = clamp(+m.yaw, -1000, 1000, p.yaw); p.pitch = clamp(+m.pitch, -Math.PI / 2, Math.PI / 2, p.pitch);
+    p.reload = clamp(+m.reload, 0, 1, 0);
     p.cr = m.cr ? 1 : 0; p.w = String(m.w || '').slice(0, 12);
     p.mv = clamp(+m.mv, 0, 30, 0); p.g = m.g ? 1 : 0; p.pa = m.pa | 0; p.pr = m.pr | 0;
     if (p.using && Math.hypot(p.x - p.using.x, p.y - p.using.y, p.z - p.using.z) > 0.6) this.cancelUse(p);
@@ -315,7 +328,7 @@ export class Host {
       weapon = 'prop:' + prop.type;
     } else {
       const w = WEAPONS[weapon];
-      if (!w) return;
+      if (!w || w.car) return;
       if (w.slot === 1 && s.primary !== weapon) return;
       const backstab = w.melee && m.back && Math.cos(t.yaw - s.yaw) > 0.5;
       const max = backstab ? MAX_HP * 1.2 : w.dmg * (m.head ? w.headMult : 1) * (w.pellets || 1);
@@ -326,6 +339,82 @@ export class Host {
     if (dmg <= 0) return;
     this.cancelUse(s);
     this.damage(t, dmg, s, weapon, !!m.head);
+  }
+
+  launchCar(p, m) {
+    const w = WEAPONS.plus, gun = this.guns.get(p.gunId);
+    if (!p.alive || this.phase !== 'live' || p.propId || gun?.type !== 'plus' || gun.heldBy !== p.id) return;
+    if (!Array.isArray(m.dir) || m.dir.length !== 3 || !m.dir.every(Number.isFinite)) return;
+    const length = Math.hypot(...m.dir);
+    if (length < 0.99 || length > 1.01 || gun.cooldown > 0 || !gun.ammo) return;
+    this.cancelUse(p);
+    const car = { id: 'car' + this.nextCar++, by: p.id, owner: p, origin: [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z],
+      dir: m.dir.map(v => v / length), distance: 0 };
+    this.cars.set(car.id, car);
+    gun.ammo = gun.res;
+    gun.res = 0;
+    gun.cooldown = w.reload - 0.1;
+    this.emit({ type: 'drive', cars: this.carList(), by: p.id, origin: car.origin });
+    if (!gun.ammo) this.dropPrimary(p);
+  }
+
+  simulateCars(dt) {
+    if (this.phase !== 'live') return;
+    const w = WEAPONS.plus;
+    for (const gun of this.guns.values()) if (gun.cooldown > 0) gun.cooldown -= dt;
+    if (this.showroom && (this.showroom.remaining -= dt) <= 0) {
+      const spot = this.world.gunSpots.find(s => s.type === 'plus');
+      this.guns.set(this.showroom.id, { id: this.showroom.id, ...spot, heldBy: null, ammo: w.mag, res: w.reserve });
+      this.showroom = null;
+      this.emit({ type: 'guns', list: this.gunList() });
+    }
+    for (const car of this.cars.values()) {
+      // Sweep the whole tick, including thin windows. Resolve the last clear
+      // point so cover still shields the room on the other side of a wall.
+      const point = d => car.origin.map((v, i) => v + d * car.dir[i]);
+      const start = point(car.distance);
+      const volume = this.world.colliders.slice();
+      for (const t of this.players.values()) {
+        if (!t.alive || t.team === car.owner.team) continue;
+        const hy = t.cr ? 0.63 : 0.9;
+        volume.push({ x: t.x, y: t.y + hy, z: t.z, hx: 0.3, hy, hz: 0.3 });
+      }
+      const clear = d => {
+        const end = point(d);
+        return end[1] > 0.24 && end[1] < 6.36 && clearSegment(start, end, volume, 0.24);
+      };
+      let distance = Math.min(w.range, car.distance + dt * w.flightSpeed);
+      if (clear(distance)) {
+        car.distance = distance;
+        if (distance < w.range) continue;
+      } else {
+        for (let i = 0; i < 10; i++) {
+          const mid = (distance + car.distance) / 2;
+          if (clear(mid)) car.distance = mid;
+          else distance = mid;
+        }
+      }
+      this.cars.delete(car.id);
+      const pos = point(car.distance);
+      this.emit({ type: 'crash', id: car.id, by: car.by, p: pos });
+      for (const t of this.players.values()) {
+        if (!t.alive || (t.team === car.owner.team && t.id !== car.by)) continue;
+        const target = [t.x, t.y + 0.9, t.z];
+        const d = Math.hypot(...target.map((v, i) => v - pos[i]));
+        if (d >= w.blast || !clearSegment(pos, target, this.world.colliders)) continue;
+        const amount = w.dmg * (1 - d / w.blast) * (t.id === car.by ? 0.25 : 1);
+        this.damage(t, amount, car.owner, 'plus', false);
+      }
+      // The shockwave visibly scatters loose office supplies on all peers.
+      for (const prop of this.props.values()) {
+        if (prop.state !== 'rest') continue;
+        const from = [prop.x, prop.y, prop.z], delta = from.map((v, i) => v - pos[i]);
+        const d = Math.hypot(...delta);
+        if (d >= w.blast || !clearSegment(pos, from, this.world.colliders)) continue;
+        const impulse = 11 * (1 - d / w.blast) / Math.max(0.5, d);
+        this.launch(prop, car.by, from, [delta[0] * impulse, 4, delta[2] * impulse], 7, false);
+      }
+    }
   }
 
   onBlast(s, m) {
@@ -383,7 +472,11 @@ export class Host {
   dropPrimary(p, ammo, res) {
     if (!p.gunId) return;
     const g = this.guns.get(p.gunId);
-    if (g) {
+    if (g?.type === 'plus') {
+      // A discarded or exhausted prize never becomes a second floor pickup.
+      this.guns.delete(g.id);
+      this.showroom = { id: g.id, remaining: WEAPONS.plus.restock };
+    } else if (g) {
       g.heldBy = null;
       g.x = p.x + Math.sin(p.yaw) * -0.6; g.z = p.z + Math.cos(p.yaw) * -0.6; g.y = p.y + 0.06;
       g.ammo = Math.max(0, ammo | 0); g.res = Math.max(0, res | 0);
@@ -397,15 +490,33 @@ export class Host {
     const prop = this.props.get(p.propId);
     p.propId = null;
     if (!prop) return;
-    this.launch(prop, p.id, [p.x, p.y + 1.1, p.z], [0, 0, 0], 0, false);
+    const origin = this.throwOrigin(p, prop, [p.x, p.y + 1.1, p.z]);
+    this.launch(prop, p.id, origin, [0, 0, 0], 0, false);
+  }
+
+  // Releasing a support wakes only the items resting on it, recursively
+  // including stacked furniture. Every client gets the same fall and spin.
+  releaseStack(prop, by) {
+    const { solid, half } = PROPS[prop.type];
+    if (!solid) return;
+    const top = prop.y - half[1] + solid;
+    for (const item of this.props.values()) {
+      if (item === prop || item.state !== 'rest') continue;
+      const h = PROPS[item.type].half;
+      if (Math.abs(item.y - h[1] - top) > 0.014 ||
+          Math.abs(item.x - prop.x) > half[0] + h[0] || Math.abs(item.z - prop.z) > half[2] + h[2]) continue;
+      this.launch(item, by, [item.x, item.y, item.z], [0, 0, 0], 0, false);
+    }
   }
 
   launch(prop, by, pos, vel, spin, harmful) {
+    const supported = prop.state === 'rest';
     Object.assign(prop, {
       state: 'fly', heldBy: null, thrownBy: harmful ? by : null, thrownAt: now(), hitDone: !harmful,
       x: pos[0], y: pos[1], z: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], spin,
     });
-    this.emit({ type: 'thrown', id: prop.id, by, p: pos.map(r2), v: vel.map(r2), spin: r2(spin), harmful });
+    this.emit({ type: 'thrown', id: prop.id, by, p: pos, v: vel, spin, harmful });
+    if (supported) this.releaseStack(prop, by);
   }
 
   onPickup(p, m) {
@@ -426,23 +537,57 @@ export class Host {
 
   onGrab(p, m) {
     const prop = this.props.get(m.id);
-    if (!p.alive || !prop || prop.state === 'held' || p.propId) return;
+    if (!p.alive || this.phase !== 'live' || !prop || prop.state !== 'rest' || p.propId) return;
     if (Math.hypot(p.x - prop.x, p.z - prop.z) > PICK_RANGE || Math.abs(p.y + 1 - prop.y) > 2.4) return;
+    const eye = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    const target = [prop.x, prop.y + (prop.type === 'desk' ? 0.374 : 0), prop.z];
+    if (!clearSegment(eye, target, this.world.colliders.filter(b => b.propId !== prop.id))) return;
     prop.state = 'held'; prop.heldBy = p.id; p.propId = prop.id;
     this.emit({ type: 'propHeld', id: prop.id, by: p.id });
+    this.releaseStack(prop, p.id);
+  }
+
+  // A wide item may already intersect a divider at the camera's release
+  // point. Move it back toward its owner before the first physics step.
+  throwOrigin(p, prop, requested) {
+    const eye = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    const { colliders, bounds } = this.world;
+    const [x, hy, z] = PROPS[prop.type].half;
+    const c = Math.abs(Math.cos(prop.ry)), s = Math.abs(Math.sin(prop.ry));
+    const hx = x * c + z * s, hz = z * c + x * s;
+    const fits = ([px, py, pz]) => px - hx >= bounds.minX && px + hx <= bounds.maxX &&
+      pz - hz >= bounds.minZ && pz + hz <= bounds.maxZ && py >= hy &&
+      !colliders.some(b => !b.noProps && Math.abs(px - b.x) < b.hx + hx &&
+        Math.abs(py - b.y) < b.hy + hy && Math.abs(pz - b.z) < b.hz + hz);
+    const delta = requested.map((v, i) => v - eye[i]);
+    if (Math.hypot(...delta) < 1.8) {
+      for (let n = 8; n > 0; n--) {
+        const pos = eye.map((v, i) => v + delta[i] * n / 8);
+        if (fits(pos) && clearSegment(eye, pos, colliders)) return pos;
+      }
+    }
+    if (fits(eye)) return eye;
+    // Near a wall or corner, the camera itself can be too close for a desk.
+    for (const shift of [0.26, 0.53, 0.8]) for (const dx of [0, -shift, shift]) for (const dz of [0, -shift, shift]) {
+      const pos = [p.x + dx, eye[1], p.z + dz];
+      if (fits(pos) && clearSegment(eye, pos, colliders)) return pos;
+    }
+    return eye;
   }
 
   onThrow(p, m) {
     const prop = this.props.get(m.id);
     if (!p.alive || this.phase !== 'live' || !prop || prop.heldBy !== p.id) return;
-    const pos = (m.p || []).map(Number), vel = (m.v || []).map(Number);
+    if (!Array.isArray(m.p) || !Array.isArray(m.v)) return;
+    const pos = m.p.map(Number), vel = m.v.map(Number);
     if (pos.length !== 3 || vel.length !== 3 || ![...pos, ...vel].every(Number.isFinite)) return;
     const speed = Math.hypot(...vel);
     if (speed > 30) vel.forEach((v, i) => { vel[i] = v / speed * 30; });
-    if (Math.hypot(pos[0] - p.x, pos[2] - p.z) > 2) { pos[0] = p.x; pos[1] = p.y + 1.4; pos[2] = p.z; }
+    const origin = this.throwOrigin(p, prop, pos);
     p.propId = null;
     this.cancelUse(p);
-    this.launch(prop, p.id, pos, vel, Number(m.spin) || 0, speed > 4);
+    const spin = Number.isFinite(m.spin) ? Math.min(40, Math.max(-40, m.spin)) : 0;
+    this.launch(prop, p.id, origin, vel, spin, speed > 4);
   }
 
   removePlayer(id) {
@@ -464,8 +609,8 @@ export class Host {
       for (let i = 0; i < steps && !rested; i++) rested = stepProp(p, h, this.world.colliders, this.world.bounds);
       if (rested || now() - p.thrownAt > 8000) {
         p.state = 'rest';
-        p.vx = p.vy = p.vz = 0;
-        this.emit({ type: 'propRest', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), ry: r2(p.ry) });
+        p.vx = p.vy = p.vz = p.spin = p.rx = p.rz = 0;
+        this.emit({ type: 'propRest', id: p.id, x: p.x, y: p.y, z: p.z, ry: p.ry });
       }
     }
   }
@@ -477,14 +622,15 @@ export class Host {
       if (self.alive) this.updateMovement(self, this.game.localState());
       self.last = now();
     }
+    this.simulateCars(dt);
     this.simulateProps(dt);
     this.simulateSurvival(dt);
     this.simulateGrenades(dt);
     const s = [];
     for (const p of this.players.values()) {
-      s.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), (p.cr ? 1 : 0) | (p.alive ? 2 : 0) | (p.g ? 4 : 0), p.w, r2(p.mv), p.hp]);
+      s.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), (p.cr ? 1 : 0) | (p.alive ? 2 : 0) | (p.g ? 4 : 0), p.w, r2(p.mv), p.hp, r2(p.reload || 0)]);
     }
-    this.emit({ type: 'snap', s, v: [...this.players.values()].map(p => ({ id: p.id, ...this.vitals(p) })), grenades: this.grenadeList() });
+    this.emit({ type: 'snap', s, cars: this.carList(), v: [...this.players.values()].map(p => ({ id: p.id, ...this.vitals(p) })), grenades: this.grenadeList() });
     for (const p of [...this.players.values()]) if (p.id !== me.id && now() - p.last > 10000) this.removePlayer(p.id);
     if (this.phase === 'end' && now() - this.phaseAt > 8000) this.restartMatch();
   }

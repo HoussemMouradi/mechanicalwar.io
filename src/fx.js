@@ -126,7 +126,42 @@ export class Effects {
     });
   }
 
-  explosion(pos) {
+  plume(pos, direction) {
+    const glow = this.sprite(TEX.soft(), 0xffab3d, { additive: true });
+    glow.position.copy(pos).addScaledVector(direction, -0.21);
+    this.add(glow, 0.125, (dt, it) => {
+      glow.scale.setScalar(0.61 * it.life / it.max);
+      glow.material.opacity = it.life / it.max;
+    });
+  }
+
+  explosion(pos, crash = false) {
+    // Layer differently timed lobes over the central flash to give the
+    // short-lived light a volume when seen from the side or from above.
+    for (let i = 0; i < (crash ? 12 : 7); i++) {
+      const a = i * 2.4;
+      const ember = this.sprite(TEX.soft(), i % 2 ? 0xff5911 : 0xffc460, { additive: true });
+      ember.position.copy(pos);
+      const dir = new THREE.Vector3(Math.cos(a), i % 3 * 0.55, Math.sin(a));
+      const size = crash ? 4.8 : 2.9;
+      this.add(ember, 0.36 + i % 4 * 0.08, (dt, it) => {
+        const u = 1 - it.life / it.max;
+        ember.position.copy(pos).addScaledVector(dir, size * 0.49 * Math.sqrt(u));
+        ember.scale.setScalar(size * (0.25 + 0.7 * u));
+        ember.material.opacity = 1 - u;
+      });
+    }
+    if (crash) {
+      for (const color of [0x73ffff, 0xffc124]) {
+        const wave = new THREE.Mesh(new THREE.TorusGeometry(1, 0.018, 6, 64),
+          new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+        wave.position.copy(pos); wave.rotation.x = Math.PI / 2;
+        this.add(wave, color === 0xffc124 ? 0.5 : 0.34, (_, it) => {
+          wave.scale.setScalar(0.1 + (1 - it.life / it.max) * 8.9);
+          wave.material.opacity = it.life / it.max;
+        });
+      }
+    }
     const fire = this.sprite(TEX.soft(), 0xff8a2a, { additive: true });
     fire.position.copy(pos);
     this.add(fire, 0.55, (dt, it) => {
@@ -143,7 +178,7 @@ export class Effects {
     }
     for (let i = 0; i < 24; i++) this.spark(pos, new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 2, (Math.random() - 0.5) * 2).normalize());
     this.flashLight.position.copy(pos);
-    this.flashLight.intensity = 60;
+    this.flashLight.intensity = crash ? 130 : 60;
     this.flashLight.distance = 22;
     this.flashT = 0.2;
   }
