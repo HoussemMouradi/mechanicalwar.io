@@ -314,3 +314,22 @@ test('real LAN WebSockets connect isolated browsers and re-elect a host without 
     server.kill();
   }
 });
+
+test('a slow first render keeps its place, then normal inactivity cleanup resumes', () => {
+  const { host, a, b } = fixture();
+  const now = performance.now();
+  // The new player has sent nothing for 14s while the first frame compiles.
+  a.joinedAt = a.last = now - 14000;
+  b.joinedAt = now - 60000;
+  b.last = now - 14000;
+  host.tick(0.05);
+  expect(host.players.has(a.id)).toBe(true);
+  expect(host.players.has(b.id)).toBe(false);
+  a.joinedAt = now - 60000;
+  host.handle(a.id, { type: 'st', x: 2, y: 0, z: 1 });
+  host.tick(0.05);
+  expect(host.players.get(a.id)?.x).toBe(2);
+  a.last = now - 11000;
+  host.tick(0.05);
+  expect(host.players.has(a.id)).toBe(false);
+});
