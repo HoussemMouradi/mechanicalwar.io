@@ -441,3 +441,36 @@ test('a late joiner sees the carried desk, falling equipment and restored cover 
   }, id)).toEqual(['rest', true, ...pos]);
   expect(errors.flat()).toEqual([]);
 });
+
+test('failed joins require an explicit retry or solo practice', async ({ page }) => {
+  test.setTimeout(90000);
+  await mockPeer(page);
+  await page.goto('/');
+  await page.fill('#name', 'Connection QA');
+  await page.click('.team-card[data-team="1"]');
+  await page.evaluate(() => {
+    window.workingPeer = window.Peer;
+    // Another host owns the room. Signaling opens but WebRTC cannot connect.
+    window.Peer = class {
+      constructor(id) {
+        this.events = {};
+        queueMicrotask(() => id.startsWith('mw-guest-')
+          ? this.events.open(id) : this.events.error({ type: 'unavailable-id' }));
+      }
+      on(event, fn) { this.events[event] = fn; }
+      connect() {
+        const events = {};
+        queueMicrotask(() => events.error(new Error('channel unavailable')));
+        return { on(event, fn) { events[event] = fn; } };
+      }
+      destroy() { this.events.close?.(); }
+    };
+  });
+  await page.click('#play');
+  await expect(page.locator('#networkIssue')).toBeVisible({ timeout: 30000 });
+  expect(await page.evaluate(() => !!(mw.game.ready || mw.game.host))).toBe(false);
+  await page.evaluate(() => { window.Peer = window.workingPeer; });
+  await page.click('#retryOnline');
+  await expect(page.locator('#netBadge')).toHaveText('V7 · HOST · 1/16', { timeout: 15000 });
+  await expect(page.locator('#networkIssue')).toBeHidden();
+});

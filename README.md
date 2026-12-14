@@ -30,6 +30,34 @@ AK-47 pickups remain.
 
 **RH** (Ressources Humaines) is listed too. It is not a playable department. Try it anyway.
 
+### Checking multiplayer
+
+Refresh all tabs after an update. With two people in the same public match the
+badges below the radar read **V7 · HOST · 2/16** and **V7 · ONLINE · 2/16**.
+Press **Tab** to check both callsigns. **OFFLINE · SOLO** means local practice.
+If the connection fails, choose **Retry** to try again or **Practice alone**
+to play solo. A guest only shows ONLINE after receiving the host's match state.
+
+### Playing together on a trusted LAN
+
+Use this option if the office network blocks WebRTC or PeerJS. It runs a
+separate match, so everyone needs the LAN link, including the first player.
+
+1. On one PC with Node.js 22 or newer, run `play-lan.cmd` on Windows.
+   On other systems run `npm ci --omit=dev --ignore-scripts` followed by
+   `node scripts/serve.cjs --lan`. The first install needs internet access.
+2. Copy the printed network URL, including the entire `#lan=` fragment.
+   Open it on every device on the same network. The 127.0.0.1 link works
+   only on the PC running the launcher.
+3. Press **Play**. The first browser hosts and the other players join it.
+   Keep the launcher open. If the host browser leaves, the remaining
+   browsers elect a replacement. Stop the launcher with Ctrl+C.
+
+The launcher uses HTTP and WebSockets on TCP port 4173. Use it on a trusted
+network with device-to-device connectivity. Keep the link within the group
+and avoid forwarding the port to the internet. Restarting the launcher
+generates a fresh link. Normal `npm start` still listens only on loopback.
+
 ### Operative preview
 
 ![The Office character selector with the IT Guy and 206 Plus](docs/operative-preview.jpg)
@@ -183,14 +211,15 @@ apply on the next match.
 
 ## Architecture
 
-No build step: plain ES modules, three.js 0.160 via an import map and PeerJS 1.5 from CDN.
+The game uses ES modules, Three.js 0.160 via an import map and a local copy of PeerJS 1.5.4 from the npm distribution. Its MIT license is in `vendor/peerjs-LICENSE.txt`.
 
 - `src/main.js` wires the menu, loading, pause and settings overlays.
 - `src/menu.js` renders the menu, the 3D character preview and the RH gag.
 - `src/game.js` handles rendering, input, movement, combat, the viewmodel, network apply and the HUD loop.
 - `src/touch.js` implements the mobile controls.
 - `src/host.js` is the host-authoritative match state: validation, damage, pickups, prop physics, scoring and snapshots.
-- `src/net.js` manages the single fixed room: host-or-join, retries, offline fallback and host-loss signalling.
+- `src/net.js` manages the single fixed room: host election, guest connections, retries and host migration.
+- `src/lan.js` and `scripts/lan.cjs` route the same game messages over LAN WebSockets when launched with `--lan`.
 - `src/world.js` builds the office map (desks, colliders you can stand on, lighting, radar data). It uses `src/textures.js` for procedural canvas textures and materials, and `src/geometry.js` for static batching helpers.
 - `src/studio.js` builds the workstations, disc art, plant textures and room details.
 - `src/atrium.js` builds the skylight and planted walls, and calculates aisle reflections and first-person daylight.
@@ -205,7 +234,7 @@ No build step: plain ES modules, three.js 0.160 via an import map and PeerJS 1.5
 - `src/hud.js` draws the CS-style HUD: radar, kill feed, scoreboard and damage indicators.
 - `src/config.js` holds teams, characters, weapons, props, quality presets and saved settings.
 
-If the host leaves, the remaining players reconnect and one of them takes over as host automatically. When the PeerJS broker cannot be reached, the game starts an offline practice session.
+If the host leaves, the remaining players reconnect and one of them takes over as host automatically. A failed network connection offers a retry or solo practice. An absent PeerJS runtime still allows offline practice.
 
 ## Local development
 
@@ -216,7 +245,7 @@ npm test
 npm start
 ```
 
-`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
+`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker and a real loopback LAN server in separate browser contexts. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
 four presets, high-DPI resize, scope/FOV projection, smoke/transparency preservation,
 mobile controls, material-map caching, and render budgets. The pull-request workflow
 runs assets/authority, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera
@@ -242,7 +271,7 @@ Then open `http://127.0.0.1:4173` (open two tabs to play against yourself).
 
 ## Deployment
 
-GitHub Pages can serve the repository root directly; all local assets use relative paths. A network connection is required on first load for the CDN runtimes, and the public PeerJS broker plus WebRTC connectivity are required for multiplayer.
+GitHub Pages can serve the repository root directly; all local assets use relative paths. A network connection is required on first load for Three.js. Public matches use PeerJS and WebRTC. The LAN launcher serves Three.js locally and relays match messages without the public broker.
 
 When publishing CSS or JavaScript changes, update the `?v=` release key throughout `index.html` (stylesheet, module entry point, and local import-map entries). Keep every local module in that map; `npm test` checks that the release keys agree. This prevents a fresh page from reusing incompatible cached assets. HUD icons also have intrinsic dimensions so a missing or stale stylesheet cannot enlarge them over the game. If an already-open tab shows the old HUD after deployment, reload with Ctrl+Shift+R (Cmd+Shift+R on macOS).
 

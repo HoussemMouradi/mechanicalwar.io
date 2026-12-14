@@ -241,3 +241,95 @@ test('a prop released beside a wall stays on the same side and clears the wall',
     expect(prop.y).toBeGreaterThan(0);
   }
 });
+
+test('real LAN WebSockets connect isolated browsers and re-elect a host without PeerJS', async ({ browser }) => {
+  test.setTimeout(120000);
+  const { spawn } = require('node:child_process');
+  const server = spawn(process.execPath, ['scripts/serve.cjs', '--lan', '--loopback'], {
+    env: { ...process.env, PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const players = [];
+  try {
+    const link = await new Promise((resolve, reject) => {
+      let buffer = '';
+      server.on('error', reject);
+      server.on('exit', code => reject(new Error('LAN server exited ' + code)));
+      server.stdout.on('data', chunk => {
+        buffer += chunk;
+        const url = buffer.match(/http:\/\/127\.0\.0\.1:\d+\/#lan=[0-9a-f]{32}/);
+        if (url) resolve(url[0]);
+      });
+    });
+    const errors = [];
+    for (const team of [1, 2]) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 500 } });
+      players.push(page);
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('request', req => {
+        if (new URL(req.url()).origin !== new URL(link).origin) errors.push(req.url());
+      });
+      await page.addInitScript(team => {
+        localStorage.setItem('mw.name', 'LAN' + team);
+        localStorage.setItem('mw.team', team);
+        localStorage.setItem('mw.settings.v4', JSON.stringify({ quality: 'low', volume: 0 }));
+      }, team);
+      await page.goto(link);
+      await page.evaluate(async () => {
+        window.Peer = undefined;
+        const { Game } = await import('./src/game.js');
+        Game.prototype.render = () => {};
+        document.querySelector('#play').click();
+      });
+      await page.waitForFunction(() => window.mw?.game?.ready, null, { timeout: 30000 });
+    }
+    const [host, guest] = players;
+    await expect(host.locator('#netBadge')).toHaveText('LAN · HOST · 2/16');
+    await expect(guest.locator('#netBadge')).toHaveText('LAN · ONLINE · 2/16');
+    for (const [i, page] of players.entries()) {
+      const remote = await page.evaluate(() => {
+        const g = mw.game, r = [...g.remotes.values()][0];
+        return [r.name, r.rig.root.visible, r.rig.root.parent === g.scene, g.props.size];
+      });
+      expect(remote.slice(0, 3)).toEqual(['LAN' + (2 - i), true, true]);
+      expect(remote[3]).toBeGreaterThan(300);
+    }
+    await guest.evaluate(() => mw.game.me.pos.set(0, 0, -1));
+    await host.evaluate(() => mw.game.me.pos.set(0, 0, -6));
+    for (const [i, page] of players.entries()) {
+      await expect.poll(() => page.evaluate(() => [...mw.game.remotes.values()][0].tz)).toBe(i ? -6 : -1);
+    }
+    // No other client may take the guest's place without the invite.
+    expect(await guest.evaluate(async () => {
+      const { openLan } = await import('./src/lan.js');
+      location.hash = 'lan=' + '0'.repeat(32);
+      return openLan(() => {}, () => {}).ready;
+    })).toBe('failed');
+    await guest.evaluate(url => { location.hash = new URL(url).hash; }, link);
+    await host.close();
+    await expect(guest.locator('#netBadge')).toHaveText('LAN · HOST · 1/16', { timeout: 15000 });
+    expect(await guest.evaluate(() => mw.game.ready && mw.game.role === 'host')).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    for (const page of players) if (!page.isClosed()) await page.close();
+    server.kill();
+  }
+});
+
+test('a slow first render keeps its place, then normal inactivity cleanup resumes', () => {
+  const { host, a, b } = fixture();
+  const now = performance.now();
+  // The new player has sent nothing for 14s while the first frame compiles.
+  a.joinedAt = a.last = now - 14000;
+  b.joinedAt = now - 60000;
+  b.last = now - 14000;
+  host.tick(0.05);
+  expect(host.players.has(a.id)).toBe(true);
+  expect(host.players.has(b.id)).toBe(false);
+  a.joinedAt = now - 60000;
+  host.handle(a.id, { type: 'st', x: 2, y: 0, z: 1 });
+  host.tick(0.05);
+  expect(host.players.get(a.id)?.x).toBe(2);
+  a.last = now - 11000;
+  host.tick(0.05);
+  expect(host.players.has(a.id)).toBe(false);
+});

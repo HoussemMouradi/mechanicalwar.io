@@ -8,6 +8,7 @@ const settings = loadSettings();
 const profile = loadProfile();
 let game = null;
 
+if (document.documentElement.hasAttribute('data-lan')) $('play').querySelector('small').textContent = 'Enter LAN match';
 const menu = new Menu(profile, startGame);
 window.mw = { get game() { return game; }, menu, settings };
 
@@ -33,7 +34,24 @@ function launch(p) {
     settings,
     onStatus: text => {
       if (text) $('loadingText').textContent = text;
-      else $('loading').classList.add('hide');
+      $('loading').classList.toggle('hide', !text);
+    },
+    onConnectionIssue: reason => {
+      $('loading').classList.add('hide');
+      $('pause').classList.add('hide');
+      $('networkReason').textContent = reason;
+      $('networkIssue').classList.remove('hide');
+      document.exitPointerLock?.();
+      return new Promise(resolve => {
+        const choose = mode => {
+          $('networkIssue').classList.add('hide');
+          $('retryOnline').onclick = $('soloPractice').onclick = null;
+          game.lock();
+          resolve(mode);
+        };
+        $('retryOnline').onclick = () => choose('retry');
+        $('soloPractice').onclick = () => choose('offline');
+      });
     },
     onFail: reason => {
       $('loading').classList.add('hide');
@@ -42,7 +60,7 @@ function launch(p) {
       game?.leave();
     },
     onPauseChange: paused => {
-      $('pause').classList.toggle('hide', !paused || !$('settings').classList.contains('hide'));
+      $('pause').classList.toggle('hide', !paused || !$('settings').classList.contains('hide') || !$('networkIssue').classList.contains('hide'));
     },
   });
   // start() builds the renderer synchronously, so pointer lock can still use the PLAY click gesture.
@@ -58,6 +76,7 @@ function launch(p) {
 
 $('resume').addEventListener('click', () => { $('pause').classList.add('hide'); game?.lock(); });
 $('quit').addEventListener('click', () => { game?.leave(); location.reload(); });
+$('networkBack').addEventListener('click', () => location.reload());
 $('failedBack').addEventListener('click', () => location.reload());
 
 /* ---------- settings ---------- */

@@ -3,6 +3,7 @@ import { stepProp } from './props.js';
 import { SUPPLIES, SUPPLY_SPOTS, GRENADE, freshVitals, clearSegment, stepGrenade } from './survival.js';
 
 const PICK_RANGE = 2.8;
+const JOIN_GRACE_MS = 45000, IDLE_TIMEOUT_MS = 10000;
 const now = () => performance.now();
 const r2 = v => Math.round(v * 100) / 100;
 
@@ -91,12 +92,13 @@ export class Host {
     const count = [...this.players.values()].filter(p => p.team === team).length;
     if (count >= TEAM_LIMIT) return { error: `${TEAMS[team].name} is full (${TEAM_LIMIT}/${TEAM_LIMIT}). Pick the other team.` };
     const spawn = rejoin ? { x: rejoin.x, z: rejoin.z, yaw: rejoin.yaw } : this.pickSpawn(team);
+    const joinedAt = now();
     const p = {
       id: info.id, name: String(info.name || 'Employee').slice(0, 18), team,
       char: CHARACTERS.some(c => c.id === info.char) ? info.char : CHARACTERS[0].id,
       x: spawn.x, y: rejoin?.y || 0, z: spawn.z, yaw: spawn.yaw, pitch: 0, cr: 0, w: 'glock', mv: 0, g: 1,
       hp: MAX_HP, alive: true, kills: 0, deaths: 0, gunId: null, primary: null, pa: 0, pr: 0,
-      propId: null, diedAt: 0, last: now(), lastShot: 0, lastGrenade: -Infinity,
+      propId: null, diedAt: 0, joinedAt, last: joinedAt, lastShot: 0, lastGrenade: -Infinity,
       ...freshVitals(),
     };
     this.players.set(p.id, p);
@@ -631,7 +633,12 @@ export class Host {
       s.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), (p.cr ? 1 : 0) | (p.alive ? 2 : 0) | (p.g ? 4 : 0), p.w, r2(p.mv), p.hp, r2(p.reload || 0)]);
     }
     this.emit({ type: 'snap', s, cars: this.carList(), v: [...this.players.values()].map(p => ({ id: p.id, ...this.vitals(p) })), grenades: this.grenadeList() });
-    for (const p of [...this.players.values()]) if (p.id !== me.id && now() - p.last > 10000) this.removePlayer(p.id);
+    // A new guest builds the full scene and compiles shaders before it can
+    // reliably send movement. Explicit disconnects still remove it immediately.
+    const t = now();
+    for (const p of [...this.players.values()]) {
+      if (p.id !== me.id && t - p.joinedAt > JOIN_GRACE_MS && t - p.last > IDLE_TIMEOUT_MS) this.removePlayer(p.id);
+    }
     if (this.phase === 'end' && now() - this.phaseAt > 8000) this.restartMatch();
   }
 
