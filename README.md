@@ -2,6 +2,27 @@
 
 A Counter-Strike-style multiplayer office shooter that runs directly in the browser and deploys as a static GitHub Pages site. AUTO vs DJB, one office, first team to 30 eliminations.
 
+## Overdrive
+
+![Skylit atrium, showroom and 206 Plus in the first-person view](docs/overdrive.jpg)
+
+*Staged in the game with the HUD hidden. The same [hatchback](docs/garage.jpg) sits in the AUTO garage.*
+
+The **206 Plus** is the gold and cyan pickup in the middle of the atrium.
+Follow the diamond on the radar to the illuminated counter. Press **E** or tap
+**USE**. The first shot launches a miniature Peugeot 206+ that grows in flight.
+Reload for one more car. Each crash kicks nearby loose objects across the room.
+
+The host simulates flight, checks cover and awards damage. At 240 maximum damage
+and a 9 m radius, the 206 Plus has the strongest area effect in the game.
+Teammates are immune and self-damage is reduced to a quarter. Using both cars,
+dropping or exchanging the launcher, dying or leaving starts a 45-second restock
+timer. It returns only to the central counter. The lobby model is a preview.
+
+Each side counter carries an RPG, a frag grenade and a smoke grenade. Reception
+also has an RPG. The 206 Plus replaces the central AK-47 pickup. The two outer
+AK-47 pickups remain.
+
 ## Play
 
 1. Type a callsign, pick a department (**AUTO** or **DJB**) and an operative.
@@ -11,10 +32,10 @@ A Counter-Strike-style multiplayer office shooter that runs directly in the brow
 
 ### Operative preview
 
-![The Office character selector with the new IT Guy model](docs/operative-preview.jpg)
+![The Office character selector with the IT Guy and 206 Plus](docs/operative-preview.jpg)
 
 Drag the operative to turn them, or focus the preview and use the arrow keys.
-**Home** resets the view. Use the arrows next to **Preview** to browse all ten
+**Home** resets the view. Use the arrows next to **Preview** to browse all eleven
 weapon models. Preview choices stay in the menu. Everyone still starts with
 the pistol and knife.
 
@@ -27,7 +48,7 @@ the pistol and knife.
 | The Intern | Messy hair, backpack, lanyard |
 | IT Guy | Ponytail, beard, headset, shorts |
 | Sales Bro | Slick hair, sunglasses, gold watch |
-| Coffee Queen | Bun, earrings, coffee on the vest |
+| Coffee Lady | Bun, earrings, coffee on the vest |
 
 ### Controls
 
@@ -51,7 +72,7 @@ Touch devices get a floating move stick, drag-to-look and FIRE / JUMP / DUCK / R
 
 ### Weapons and props
 
-Knife (backstabs kill), Glock-18, MP5, UMP-45, Nova, AK-47, M4A4, SCAR-L, AWP and RPG-7, each with its own damage, head multiplier, spray recoil, spread, reload, move speed and procedural sound. Floor weapons are spread through the office (AWP in the CEO office, M4 in the server room, RPG at reception...).
+Knife (backstabs kill), Glock-18, MP5, UMP-45, Nova, AK-47, M4A4, SCAR-L, AWP, RPG-7 and 206 Plus, each with its own damage, head multiplier, spray recoil, spread, reload, move speed and procedural sound. Floor weapons are spread through the office (AWP in the CEO office, M4 in the server room, RPG at reception...).
 
 Keyboards, mugs, staplers, phones, laptops, monitors, extinguishers, plants, bins, office chairs and printers can all be picked up and thrown; heavier items slow you down and hurt more.
 
@@ -59,7 +80,7 @@ Keyboards, mugs, staplers, phones, laptops, monitors, extinguishers, plants, bin
 
 ![Office update with SCAR-L, armor and supplies](docs/tactical-office.png)
 
-Development preview in offline practice mode, with scavenged equipment.
+Scavenged equipment in offline practice, captured before the atrium redesign.
 
 The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have basic supplies; better combat vests sit in the contested office. Look at a floor item and press **E**. Items restock after 30–55 seconds, depending on type. Everyone respawns with 100 HP, a pistol and a knife; armor and supplies must be scavenged again.
 
@@ -76,24 +97,37 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The new gameplay protocol uses the v5 room so old clients cannot accidentally join an incompatible match. Host migration starts a fresh survival state; armor, consumables, boost and active grenades do not transfer to the newly elected host.
+The v6 room keeps older clients out of matches with the revised map and flight protocol. Host migration resets survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 
 ![In-game office, AUTO and DJB operatives and first-person gloves](docs/office-match.jpg)
 
-*High preset, staged in offline practice with three character rigs for comparison.*
+*High preset with the HUD hidden. Three character rigs were staged in offline practice.*
+
+Skylights cast the truss pattern across the main floor. The side rooms retain
+their lower ceilings. Look for overhead inspection lights in the garage, oak
+baffles in the lounge and planted walls above the workstations. Desks have
+lamps, cable runs, computer cases, mouse pads and filing drawers. Remote players
+wear their scavenged helmets and armor while those items have durability.
+
+![Workstation furniture and equipment](docs/workstations.jpg)
 
 The six operatives have sculpted faces, painted features, individual hair and
 accessories, woven uniforms, team patches, gloves and boots. Rigs share geometry
 but keep independent joints and held objects. The head pivot remains at its
 original height for hit testing. Faces have fixed expressions.
 
-All ten weapon models use original surface finishes, contour details and markings.
+All eleven weapon models use original surface finishes, contour details and markings.
+The first-person pose uses a damped spring for kick and recovery. Separate meshes
+animate the exchange, with a second hand following the movement and synchronized
+sound cues. Other players see the exchange and a brief firing reaction too.
+
+![First-person exchange animation halfway through a reload](docs/reload.jpg)
+
 First-person hands use separate poses and the selected sleeve colour. Medium
 and higher presets render a separate shadow map for the hands and held model.
-The office adds daylight through the blinds, team wayfinding, new desk equipment,
-engineering displays and a redesigned garage car. Repeated furniture uses
+The office adds daylight through the blinds, team wayfinding, engineering displays and a garage car built from the same model as the 206 Plus. Repeated furniture uses
 instanced rendering, with independent positions for thrown and carried items.
 
 The lobby uses two local images rendered from these assets. `assets/office.jpg`
@@ -111,6 +145,9 @@ no longer incorrectly change the height of the tiles.
 High and Ultra add subtle screen-space ambient occlusion around desk legs, frames
 and room corners. Glass, smoke and floor decals are excluded from the depth pass;
 first-person hands/weapons and the HUD are drawn after AO and bloom to stay crisp.
+Beyond ten meters, most pickups use a single mesh with baked vertex colors.
+The reflective center aisle projects the skylight grid onto its surface, so it
+does not require another camera. It does not reflect passing characters.
 A small generated office reflection environment adds cool window bands and warm
 ceiling-strip highlights on metal, glass and weapons. It is baked once at startup.
 
@@ -124,8 +161,7 @@ on resize, to avoid unexpectedly large retina/4K buffers. Composer targets use t
 same resolution as the drawing buffer; DPR is no longer applied twice to effect
 passes at startup. GPUs without WebGL2/float color-buffer support fall back to the
 direct renderer rather than attempting the HDR/AO pipeline. Quality changes still
-apply on the next match. Gameplay, cover, multiplayer protocol and touch controls
-are unchanged.
+apply on the next match.
 
 ## Architecture
 
@@ -138,6 +174,9 @@ No build step: plain ES modules, three.js 0.160 via an import map and PeerJS 1.5
 - `src/host.js` is the host-authoritative match state: validation, damage, pickups, prop physics, scoring and snapshots.
 - `src/net.js` manages the single fixed room: host-or-join, retries, offline fallback and host-loss signalling.
 - `src/world.js` builds the office map (desks, colliders you can stand on, lighting, radar data). It uses `src/textures.js` for procedural canvas textures and materials, and `src/geometry.js` for static batching helpers.
+- `src/atrium.js` builds the skylight and planted walls, and calculates aisle reflections and first-person daylight.
+- `src/motors.js` models the hatchback and showroom branding. All models and surface artwork are generated locally with Three.js and Canvas.
+- `src/motion.js` computes recoil and first- and third-person poses.
 - `src/weapons.js` and `src/gloves.js` build weapons and first-person arms.
 - `src/characters.js` and `src/heads.js` build the character rigs, clothing and faces.
 - `src/props.js` builds and instances the throwable props and simulates their motion.
@@ -158,7 +197,7 @@ npm test
 npm start
 ```
 
-`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, new weapons, and late joins. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
+`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests verify hand poses, reload cancellation and recoil recovery at different frame rates. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
 four presets, high-DPI resize, scope/FOV projection, smoke/transparency preservation,
 mobile controls, material-map caching, and render budgets. The pull-request workflow
 runs assets/authority, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera

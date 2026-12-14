@@ -45,6 +45,14 @@ export class Hud {
     ctx.scale(scale, scale);
     ctx.translate(-me.pos.x, -me.pos.z);
     ctx.drawImage(this.radarImg, b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
+    if (this.world.prizeAvailable) {
+      ctx.save();
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = '#53fbff'; ctx.lineWidth = 0.41;
+      ctx.strokeRect(-1.6, -1.6, 3.2, 3.2);
+      ctx.fillStyle = '#ffc11f'; ctx.fillRect(-0.9, -0.9, 1.8, 1.8);
+      ctx.restore();
+    }
     for (const p of players.values()) {
       if (!p.alive) continue;
       const mate = p.team === me.team;

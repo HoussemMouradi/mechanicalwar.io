@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { makeExchange } from './motion.js';
+import { hatchback, overdrive } from './motors.js';
 import { glovedHand } from './gloves.js';
 import { compactChildren, boxGeo, beveledBoxGeo } from './geometry.js';
 
@@ -10,7 +12,7 @@ const TILE = 0.125;
 const SIDES = [-1, 1];
 
 function finish(kind, seed) {
-  const size = 256, polymer = kind === 'polymer', wood = kind === 'wood';
+  const size = 512, polymer = kind === 'polymer', wood = kind === 'wood';
   const rng = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296);
   const base = document.createElement('canvas');
   base.width = base.height = size;
@@ -18,7 +20,7 @@ function finish(kind, seed) {
   // Thin axial folds and broad ripples in the laminate. The same UV scale is
   // used for every mesh, so adjoining panels have consistent feature sizes.
   for (let u = 0; u < size; u++) {
-    const streak = rng() * 25;
+    const streak = rng() * 16;
     for (let v = 0; v < size; v++) {
       const i = (v * size + u) * 4, a = 2 * Math.PI * v / size;
       const ripple = Math.sin(a * 2) + Math.sin(a + u * 0.055);
@@ -30,7 +32,7 @@ function finish(kind, seed) {
   }
   ctx.putImageData(img, 0, 0);
   if (!polymer) {
-    for (let n = 0; n < 170; n++) {
+    for (let n = 0; n < 425; n++) {
       const x = rng() * size, y = rng() * size;
       ctx.strokeStyle = n % 3 ? '#ffffffb0' : '#16151677';
       ctx.lineWidth = 0.35 + rng() * 0.9;
@@ -40,7 +42,7 @@ function finish(kind, seed) {
   }
   const map = new THREE.CanvasTexture(base);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 4;
+  map.anisotropy = 8;
   return map;
 }
 
@@ -73,11 +75,11 @@ function mats() {
   if (MAT) return MAT;
   const steel = finish('metal', 3181), rubber = finish('polymer', 871);
   const coat = (color, roughness, metalness, map = steel) => new THREE.MeshStandardMaterial({
-    color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00022 : 0.00008,
+    color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00035 : 0.00013,
   });
   MAT = {
-    gunMetal: coat(0x515860, 0.54, 0.77),
-    blued: coat(0x283644, 0.42, 0.81),
+    gunMetal: coat(0x505c6b, 0.47, 0.79),
+    blued: coat(0x233141, 0.365, 0.81),
     polymer: coat(0x272d32, 0.9, 0.04, rubber),
     steel: coat(0xa4b0b5, 0.33, 0.93),
     wood: coat(0xa4582f, 0.62, 0.08, finish('wood', 129)),
@@ -287,6 +289,9 @@ const builders = {
       0, 0.001, [[-0.049, 0.008], [-0.044, -0.007], [0.006, -0.008], [0.006, 0.008]]);
     box(g, 0.005, 0.018, 0.005, M.blued, 0, 0.002, -0.014, 0.3);
     const mag = new THREE.Group(); mag.name = 'mag'; g.add(mag);
+    // A solid silhouette for the separate animated pieces during the exchange.
+    bevelBox(mag, 0.023, 0.087, 0.034, M.gunMetal, 0, -0.052, 0.044, 0.003).rotation.x = -0.22;
+    bevelBox(mag, 0.033, 0.004, 0.049, M.brass, 0, -0.087, 0.053).rotation.x = -0.07;
     bevelBox(mag, 0.036, 0.014, 0.056, M.blued, 0, -0.094, 0.053, 0.003).rotation.x = -0.07;
     marker(g, 'muzzle', 0, 0.055, -0.14);
     marker(g, 'eject', 0.02, 0.06, -0.01);
@@ -685,6 +690,50 @@ const builders = {
     marker(g, 'eject', 0, 0.06, 0.58);
   },
 
+  plus(g, M) {
+    const taxi = new THREE.MeshPhysicalMaterial({ color: 0xff9f09, roughness: 0.3, metalness: 0.49, clearcoat: 0.8 });
+    const arc = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.08, 2.85, 3.2) });
+    const ring = (parent, material, z, radius, width, end = Math.PI * 2) =>
+      mesh(parent, new THREE.TorusGeometry(radius, width, 8, 48, end), material, 0, 0.065, z);
+    bevelBox(g, 0.147, 0.123, 0.4, M.blued, 0, 0.023, -0.085, 0.021);
+    bevelBox(g, 0.041, 0.12, 0.05, M.polymer, 0, -0.059, 0.024);
+    bevelBox(g, 0.122, 0.059, 0.225, taxi, 0, 0.065, 0.042, 0.013);
+    bevelBox(g, 0.126, 0.058, 0.014, M.recess, 0, 0.067, 0.16);
+    mesh(g, new THREE.PlaneGeometry(0.117, 0.02925), overdrive(), 0, 0.07, 0.168);
+    for (let i = 0; i < 10; i++) box(g, 0.008, 0.003, 0.002, i > 7 ? M.redDot : arc, (i - 4.5) * 0.011, 0.047, 0.168);
+    for (const s of SIDES) {
+      bevelBox(g, 0.041, 0.071, 0.457, taxi, s * 0.079, 0.041, -0.148, 0.009);
+      bevelBox(g, 0.012, 0.012, 0.33, arc, s * 0.079, 0.075, -0.154);
+      for (let i = 0; i < 6; i++) box(g, 0.003, 0.058, 0.013, M.polymer, s * 0.1, 0.041, -0.1 + 0.024 * i, -0.41);
+      for (const z of [-0.263, 0.051]) sidePin(g, s * 0.102, 0.035, z, M, 0.007);
+      const pipe = [[0.065, 0.069, 0.081], [0.124, 0.106, 0.02], [0.136, 0.051, -0.139], [0.114, 0.044, -0.36]]
+        .map(([x, y, z]) => new THREE.Vector3(s * x, y, z));
+      mesh(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pipe), 20, 0.009, 10), M.brass, 0, 0, 0);
+    }
+    const turbine = new THREE.Group(); turbine.name = 'turbine';
+    turbine.position.y = 0.065; g.add(turbine);
+    for (const z of [-0.395, -0.49, -0.585]) {
+      ring(g, M.gunMetal, z, 0.119, 0.021);
+      ring(g, arc, z + 0.012, 0.109, 0.006);
+      ring(g, M.steel, z + 0.02, 0.124, 0.004);
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      for (const [radius, width, z, mat] of [[0.141, 0.058, -0.49, taxi], [0.154, 0.036, -0.486, M.polymer], [0.161, 0.015, -0.486, arc]]) {
+        box(turbine, width, 0.016, mat === taxi ? 0.224 : 0.152, mat, -Math.sin(a) * radius, Math.cos(a) * radius, z, 0, 0, a);
+      }
+    }
+    const mag = new THREE.Group(); mag.name = 'mag'; g.add(mag);
+    mag.position.set(0, -0.043, -0.088);
+    bevelBox(mag, 0.091, 0.123, 0.093, M.gunMetal, 0, -0.043, 0, 0.012);
+    for (let i = 0; i < 4; i++) bevelBox(mag, 0.093, 0.008, 0.095, arc, 0, -0.027 - i * 0.015, 0);
+    bevelBox(mag, 0.098, 0.026, 0.101, taxi, 0, -0.102, 0);
+    const model = hatchback(0.046);
+    model.name = 'payload'; model.rotation.y = Math.PI; model.position.set(0, 0.102, -0.185);
+    g.add(model);
+    marker(g, 'muzzle', 0, 0.065, -0.6);
+  },
+
   knife(g, M) {
     profile(g, M.blade, 0.004, [
       [-0.035, 0], [-0.173, 0], [-0.2, 0.004], [-0.234, 0.020], [-0.177, 0.034], [-0.035, 0.034],
@@ -734,12 +783,14 @@ export const GRIPS = {
   ak47: { r: [0, -0.035, 0.075], l: [0, 0.0, -0.27], view: [0.16, -0.17, -0.42], vr: [0.006, 0.103, -0.045] },
   m4a4: { r: [0, -0.04, 0.075], l: [0, 0.01, -0.3], view: [0.16, -0.17, -0.42], vr: [0.006, 0.103, -0.045] },
   awp: { r: [0, -0.035, 0.1], l: [0, -0.005, -0.3], view: [0.16, -0.18, -0.4], vr: [0.006, 0.103, -0.045] },
+  plus: { r: [0, -0.056, 0.024], l: [0, -0.015, -0.283], view: [0.221, -0.235, -0.55], vr: [0.004, 0.101, -0.052] },
   rpg: { r: [0, -0.02, 0.0], l: [0, -0.02, -0.18], view: [0.205, -0.21, -0.39], vr: [0, 0.105, 0] },
 };
 
 export function buildViewmodel(type, sleeveColor) {
   const holder = new THREE.Group();
   const weapon = buildWeapon(type);
+  makeExchange(weapon);
   const grip = GRIPS[type];
   holder.add(weapon);
   const right = glovedHand(type, false, sleeveColor);

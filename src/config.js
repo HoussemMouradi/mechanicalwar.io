@@ -1,9 +1,8 @@
-export const VERSION = 'mw-office-v5';
+export const VERSION = 'mw-office-v6';
 
 // Everyone lands in the same room: there is no room selection any more.
-// Gameplay snapshots now include survival items and grenades. Keep older clients
-// in their previous room rather than mixing incompatible match protocols.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v5';
+// v6 adds car flights, per-player reload progress and a revised pickup list.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v6';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;
@@ -87,6 +86,11 @@ export const WEAPONS = {
   awp: {
     name: 'AWP', slot: 1, dmg: 115, headMult: 2, mag: 5, reserve: 30, rate: 1.45, auto: false, scope: true,
     spread: 0.08, scopedSpread: 0.0008, moveSpread: 0.15, kick: 4.5, reload: 3.4, range: 160, speed: 0.84,
+  },
+  plus: {
+    name: '206 Plus', slot: 1, dmg: 240, blast: 9, car: true, mag: 1, reserve: 1, rate: 1.6, auto: false,
+    spread: 0, moveSpread: 0, kick: 5.2, reload: 2.4, range: 80, speed: 0.8,
+    flightSpeed: 24, restock: 45,
   },
   rpg: {
     name: 'RPG-7', slot: 1, dmg: 130, blast: 5.5, rocket: true, mag: 1, reserve: 2, rate: 1.4, auto: false,

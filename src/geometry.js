@@ -153,3 +153,30 @@ export function setShadows(obj, cast = true, receive = true) {
   obj.traverse(o => { if (o.isMesh) { o.castShadow = cast; o.receiveShadow = receive; } });
   return obj;
 }
+
+// Bake a distant pickup's component colours into a single draw. Keep the
+// detailed model at arm's length and keep the interactive marker separate.
+const pickupCache = new Map();
+const pickupFinish = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.59, metalness: 0.24 });
+export function distantPickup(model, key) {
+  if (!pickupCache.has(key)) {
+    const pieces = [];
+    model.updateMatrixWorld(true);
+    model.traverse(o => {
+      if (!o.isMesh || o.material.transparent || o.material.alphaTest) return;
+      const geo = normalise(o.geometry.clone()).applyMatrix4(o.matrixWorld);
+      const n = geo.attributes.position.count;
+      const colors = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
+      const { r, g, b } = o.material.color;
+      for (let i = 0; i < n; i++) colors.setXYZ(i, r, g, b);
+      geo.setAttribute('color', colors);
+      pieces.push(geo);
+    });
+    pickupCache.set(key, mergeGeometries(pieces));
+    for (const geo of pieces) geo.dispose();
+  }
+  const proxy = new THREE.Mesh(pickupCache.get(key), pickupFinish);
+  proxy.visible = false;
+  proxy.receiveShadow = true;
+  return proxy;
+}

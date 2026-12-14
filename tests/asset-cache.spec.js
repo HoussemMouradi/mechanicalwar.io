@@ -136,7 +136,7 @@ test('the 3D preview cycles all models independently of team, loadout and match 
       unchanged: profile === JSON.stringify(menu.profile) && loadout === JSON.stringify(DEFAULT_LOADOUT) && !window.mw.game,
     };
   });
-  expect(state).toEqual({ count: 10, wraps: true, unchanged: true });
+  expect(state).toEqual({ count: 11, wraps: true, unchanged: true });
   await page.locator('#preview').press('ArrowRight');
   expect(await page.evaluate(() => window.mw.menu.turn)).toBeGreaterThan(0);
   await page.locator('#preview').press('Home');
@@ -174,4 +174,49 @@ test('instanced furniture follows independent visibility and movement across reb
     return { initial, groups, held, x: matrix.elements[12], culled, rebuilt, cleared: batch.children.length };
   });
   expect(result).toEqual({ initial: 2, groups: 1, held: 1, x: 2, culled: 0, rebuilt: 1, cleared: 0 });
+});
+
+test('reload animation, cancellation and recoil recovery stay consistent on every model', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.mw?.menu);
+  const state = await page.evaluate(async () => {
+    const { WEAPONS } = await import('/src/config.js');
+    const { buildViewmodel } = await import('/src/weapons.js');
+    const { exchange, recoilFrame, recoilImpulse, remotePose } = await import('/src/motion.js');
+    const rig = window.mw.menu.rig;
+    let count = 0;
+    for (const [type, spec] of Object.entries(WEAPONS)) {
+      if (spec.melee) continue;
+      const item = buildViewmodel(type, 0x112233);
+      const parts = item.userData.weapon.userData.parts;
+      const old = parts.mag || parts.rocket;
+      if (!parts.spare || parts.spare === old) throw Error('Missing replacement for ' + type);
+      parts.leftHand.userData.base = parts.leftHand.position.clone();
+      rig.setWeapon(type);
+      for (const progress of [0.1, 0.3, 0.45, 0.6, 0.72, 0.8, 0.93, 0.5, 0]) {
+        exchange(parts, type, progress, true);
+        remotePose(rig, progress, 0);
+        for (const object of [item, rig.root]) {
+          object.updateMatrixWorld(true);
+          object.traverse(o => {
+            if (!o.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pose for ' + type);
+          });
+        }
+        if (progress === 0.6 && (!parts.spare.visible || old.visible)) throw Error('No swap for ' + type);
+      }
+      if (!old.visible || parts.spare.visible || !old.position.equals(old.userData.rest)
+        || !parts.leftHand.position.equals(parts.leftHand.userData.base)) throw Error('Dirty cancel pose for ' + type);
+      count++;
+    }
+    const spring = fps => {
+      const kick = { z: 0, rx: 0, roll: 0, vz: 0, pitchSpeed: 0, rollSpeed: 0 };
+      recoilImpulse(kick, 1, 2);
+      for (let i = 0; i < fps / 10; i++) recoilFrame(kick, 1 / fps);
+      return kick.rx;
+    };
+    return [count, spring(30), spring(120)];
+  });
+  expect(state[0]).toBe(10);
+  expect(state[1]).toBeGreaterThan(0);
+  expect(state[1]).toBeCloseTo(state[2], 8);
 });

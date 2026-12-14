@@ -282,3 +282,54 @@ test('two tabs share the one room: first hosts, second joins and can shoot', asy
   await b.evaluate(() => window.mw.game.renderNow());
   expect(errors.all || errors).toEqual([]);
 });
+
+test('206 Plus showroom, flight, hand exchange and return are shared by both players', async ({ context }) => {
+  test.setTimeout(120000);
+  const a = await context.newPage(), b = await context.newPage();
+  const hostErrors = collectErrors(a), guestErrors = collectErrors(b);
+  await mockPeer(a); await mockPeer(b);
+  await enterOffice(a);
+  await enterOffice(b, { team: 2, char: 'intern', name: 'Driver' });
+  await a.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pos.set(0, 0, -11);
+    g.worker?.terminate(); clearInterval(g.tickTimer);
+    g.host.tick(0);
+  });
+  const result = await b.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pos.set(0, 0, 2); g.me.yaw = 0; g.me.pitch = -0.084;
+    g.updateCamera(1); g.netTick(0);
+    const prize = [...g.guns.values()].filter(item => item.type === 'plus');
+    return [prize.length, prize[0].x, prize[0].z, g.interactTarget()?.o.type];
+  });
+  expect(result).toEqual([1, 0, 0, 'plus']);
+  await expect.poll(() => a.evaluate(() => [...window.mw.game.host.players.values()].find(p => p.team === 2)?.z)).toBeCloseTo(2);
+  await b.keyboard.press('KeyE');
+  await expect.poll(() => b.evaluate(() => window.mw.game.curType())).toBe('plus');
+  await b.evaluate(() => {
+    const g = window.mw.game;
+    g.me.pitch = 0; g.updateCamera(1); g.wep.drawT = 0;
+    g.fire(); g.startReload(); g.updateWeapon(1.44); g.updateViewmodel(1 / 60);
+  });
+  await expect.poll(() => a.evaluate(() => window.mw.game.cars.size)).toBe(1);
+  await expect.poll(() => b.evaluate(() => window.mw.game.cars.size)).toBe(1);
+  const hands = await b.evaluate(() => {
+    const g = window.mw.game, parts = g.vm.userData.weapon.userData.parts;
+    const swapped = parts.spare.visible && !parts.mag.visible && parts.leftHand.position.distanceTo(parts.leftHand.userData.base) > 0.05;
+    g.updateWeapon(2.4); g.updateViewmodel(1 / 60);
+    return [swapped, parts.mag.visible, parts.spare.visible, g.curItem().ammo, g.curItem().res];
+  });
+  expect(hands).toEqual([true, true, false, 1, 0]);
+  await a.evaluate(() => {
+    const g = window.mw.game;
+    for (let i = 0; i < 15; i++) g.host.tick(0.05);
+    g.renderNow();
+  });
+  await expect.poll(() => b.evaluate(() => [window.mw.game.cars.size, window.mw.game.me.kills])).toEqual([0, 1]);
+  await b.evaluate(() => window.mw.game.dropCurrent());
+  await expect.poll(() => a.evaluate(() => !!window.mw.game.host.showroom)).toBe(true);
+  await a.evaluate(() => window.mw.game.host.simulateCars(45));
+  await expect.poll(() => b.evaluate(() => window.mw.game.world.prizeAvailable)).toBe(true);
+  expect([...hostErrors, ...guestErrors]).toEqual([]);
+});

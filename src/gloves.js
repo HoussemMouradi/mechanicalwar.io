@@ -26,7 +26,7 @@ const grain = weave();
 const textile = (color, roughness = 0.88) => new THREE.MeshStandardMaterial({
   color, roughness, map: grain, roughnessMap: grain, bumpMap: grain, bumpScale: 0.00032,
 });
-const leather = textile(0x403e37, 0.69), suede = textile(0x6b5c48), rubber = textile(0x222629, 0.78);
+const leather = textile(0x373733, 0.61), suede = textile(0x675c49), rubber = textile(0x202527, 0.71);
 const thread = new THREE.MeshStandardMaterial({ color: 0xbfa479, roughness: 0.84 });
 const sleeveBase = textile(0xffffff), sleeves = new Map(), forms = new Map();
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -86,8 +86,24 @@ function cuff(batch, wrist, side, support) {
     beveledBoxGeo(w, h, d, 1.8), material, frame.clone().multiply(trs(x, y, z, 0, angle))
   );
   tab(rubber, 0, 0, 0, 37, 9, 23);
+  tab(leather, 0, 4.1, 0, 31, 1.2, 19);
+  for (let i = -4; i <= 4; i++) {
+    for (const sign of [-1, 1]) tab(thread, i * 3.3, 4.82, sign * 8, 1.95, 0.49, 0.65);
+  }
+  for (const l of [58, 67, 117]) {
+    const center = wrist.clone().addScaledVector(axis, l);
+    const seam = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = Math.PI * i / 10;
+      const tangent = normal.clone().cross(axis);
+      const radius = l < 66 ? 40 : l < 100 ? 42 : 47;
+      const point = center.clone().addScaledVector(normal, radius * Math.cos(t)).addScaledVector(tangent, radius * Math.sin(t));
+      seam.push([...point.toArray(), l === 117 ? 0.92 : 1.36]);
+    }
+    sweep(batch, l === 117 ? leather : rubber, seam, 1, 5);
+  }
   for (const sign of [-1, 1]) {
-    tab(thread, sign * 4, 4.7, 0, 10, 1, 3.5, -sign * 0.5);
+    tab(thread, sign * 4, 5.2, 0, 10, 1, 3.5, -sign * 0.5);
     for (let j = -2; j <= 2; j++) tab(suede, sign * 13, 4.5, j * 3, 2, 1, 1);
   }
 }
@@ -138,6 +154,11 @@ function upright(batch, side, paired) {
   sweep(batch, suede, thumb, 1, 14);
   const padding = thumb.map(([x, y, z, r], i) => [x, y + r * 0.77, z + 2, i ? r * 0.6 : 1]);
   sweep(batch, rubber, padding, 0.7);
+  for (let i = 0; i < 4; i++) {
+    const z = i * 4 - (outer ? 20 : 9);
+    for (let j = -1; j <= 1; j++) batch.add(beveledBoxGeo(2.2, 1.6, 14, 0.6), leather,
+      trs(side * (x + 24), 19 - i * 20 + j * 3.7, z, 0, -side * 0.15));
+  }
   sweep(batch, thread, padding.map(([x, y, z, r]) => [x - r * 0.62, y + r * 0.55, z, 0.55]), 1, 5);
   cuff(batch, wrist, side, false);
 }

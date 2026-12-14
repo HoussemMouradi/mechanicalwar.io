@@ -4,6 +4,7 @@ import { charById, TEAMS, PROPS } from './config.js';
 import { buildWeapon, GRIPS } from './weapons.js';
 import { buildPropMesh } from './props.js';
 import { beveledBoxGeo } from './geometry.js';
+import { makeExchange } from './motion.js';
 import { buildHead } from './heads.js';
 
 const HIP_Y = 0.9;
@@ -45,7 +46,7 @@ const signedPower = (n, exponent) => Math.sign(n) * Math.pow(Math.abs(n), expone
 // Join a stack of elliptical sections into a tailored surface. Each row is
 // [height, half width, half depth, fore/aft offset, shade, slope across fold].
 // A smaller exponent squares off padded sections while keeping rounded corners.
-function shaped(rows, exponent = 1, sides = 12) {
+function shaped(rows, exponent = 1, sides = 20) {
   const pos = [], uv = [], tones = [], indices = [];
   const stride = sides + 1;
   const repeats = Math.ceil(2 * Math.PI * Math.max(...rows.map(row => row[1])) / TILE);
@@ -54,7 +55,7 @@ function shaped(rows, exponent = 1, sides = 12) {
     for (let j = 0; j <= sides; j++) {
       const a = j / sides * 2 * Math.PI;
       const tilt = fold * (0.8 * Math.sin(a) + 0.2 * Math.cos(3 * a));
-      const ripple = fold * 0.2 * Math.sin(a * 4 + i * 2.3);
+      const ripple = fold * (0.25 * Math.sin(a * 4 + i * 2.3) + 0.094 * Math.sin(a * 8 + i));
       pos.push((w + ripple) * signedPower(Math.sin(a), exponent), y + tilt,
         z + (d + ripple) * signedPower(Math.cos(a), exponent));
       uv.push(j / sides * repeats, (y + tilt) / TILE);
@@ -209,6 +210,16 @@ function arm(torso, side, shoulder, c, team) {
   // A short double stripe woven into the department band.
   for (const dz of [-0.01, 0.01])
     sleeve.panel(BLACK, 0.01, 0.045, 0.009, side * 0.079, -0.138, dz, -0.39);
+  // A segmented shoulder cap follows the animated arm, with a bound seam
+  // and a small inset department tab. All panels share the garment draw.
+  for (let j = 0; j < 3; j++) {
+    sleeve.panel(j ? WEBBING : TRIM, 0.027, 0.039, 0.138 - j * 0.014,
+      side * (0.079 + j * 0.003), 0.016 - j * 0.031, -0.003, 0, 0, side * (0.32 - j * 0.21));
+    sleeve.panel(BLACK, 0.008, 0.005, 0.112 - j * 0.012, side * (0.092 + j * 0.003), 0.001 - j * 0.031, -0.003);
+  }
+  sleeve.panel(team, 0.004, 0.028, 0.043, side * 0.096, 0.015, -0.016);
+  sleeve.cord(shade(c.shirt, 0.51), 0.0025, [[0, -0.173, -0.075], [side * 0.026, -0.204, -0.064],
+    [side * 0.035, -0.248, -0.059], [side * 0.018, -0.311, -0.061]]);
   sleeve.fit(upper);
 
   if (c.id === 'it') {
@@ -227,6 +238,8 @@ function arm(torso, side, shoulder, c, team) {
     [-0.232, 0.049, 0.05]]), BLACK);
   forearm.add(shaped([[-0.28, 0.047, 0.048], [-0.245, 0.05, 0.051]]), WEBBING);
   forearm.panel(TRIM, 0.014, 0.028, 0.049, 0, -0.261, 0.047, 0, Math.PI / 2);
+  for (const x of [-0.017, 0, 0.017]) forearm.panel(team, 0.009, 0.024, 0.004, x, -0.261, -0.046, 0, 0, -0.34);
+  forearm.add(shaped([[-0.212, 0.05, 0.05], [-0.198, 0.051, 0.052]]), BLACK);
   forearm.fit(lower);
   if (side === 1 && c.id === 'sales') {
     const watch = new Garment(), gold = 0xdaac55;
@@ -346,6 +359,30 @@ function vest(torso, c, team, color, width) {
     vest.panel(TRIM, 0.042, 0.005, 0.005, -0.145, 0.354 + i * 0.011, -0.183, 0, 0.27, -0.16);
   vest.cord(BLACK, 0.006, [[-0.149, 0.408, -0.158], [-0.189, 0.468, -0.127],
     [-0.166, 0.57, -0.065], [-0.124, 0.599, -0.019], [-0.1, 0.589, 0.078], [-0.127, 0.493, 0.131]]);
+  // Braided comms cable, six riveted webbing clips and bound pocket edges.
+  const fittings = new Garment();
+  for (const side of [-1, 1]) {
+    vest.cord(STITCH, 0.0014, [[side * 0.144, 0.48, -0.165], [side * 0.155, 0.544, -0.13],
+      [side * 0.149, 0.59, -0.069], [side * 0.148, 0.594, 0.058]]);
+    for (const z of [-0.172, 0.172]) {
+      fittings.panel(0x758087, 0.046, 0.012, 0.008, side * 0.128, 0.497, z);
+      for (const x of [0.111, 0.144]) fittings.add(new THREE.SphereGeometry(0.0045, 6, 4), BLACK,
+        side * x, 0.497, z + Math.sign(z) * 0.003);
+    }
+    for (let j = 0; j < 4; j++) {
+      vest.panel(BLACK, 0.047, 0.027, 0.154, side * (width - 0.018), 0.242 + j * 0.038, 0);
+      vest.panel(binding, 0.051, 0.013, 0.121, side * (width - 0.018), 0.242 + j * 0.038, 0);
+    }
+  }
+  vest.cord(TRIM, 0.0028, Array.from({ length: 41 }, (_, i) =>
+    [-0.193 - 0.007 * Math.sin(i * 1.48), 0.39 + 0.003 * i, -0.159 + i * 0.0014 + 0.007 * Math.cos(i * 1.48)]));
+  for (const i of [-1, 0, 1]) {
+    const x = i * 0.102, z = Math.abs(i) * 0.01 - 0.227;
+    fittings.add(new THREE.CylinderGeometry(0.006, 0.006, 0.003, 10), 0xb9a282, x, 0.275, z, Math.PI / 2);
+    for (const offset of [-0.037, 0.037]) vest.panel(STITCH, 0.0016, 0.042, 0.001, x + offset, 0.28, z + 0.003);
+    vest.panel(color, 0.016, 0.014, 0.006, x, 0.196, z);
+  }
+  fittings.fit(torso, hardware);
   vest.fit(torso);
 }
 
@@ -413,6 +450,46 @@ function uniform(torso, c, color, width) {
   top.fit(torso);
 }
 
+// Small equipment variants attach to existing bones. They never alter hit
+// volumes, and changing gear needs only visibility updates on the remote rig.
+function equipment(body, color) {
+  const carrier = new Garment();
+  for (const s of [-1, 1]) {
+    carrier.panel(0x667463, 0.105, 0.134, 0.058, s * 0.127, 0.333, -0.153, 0, -s * 0.1);
+    carrier.panel(0x84917c, 0.081, 0.028, 0.011, s * 0.127, 0.377, -0.185);
+    carrier.panel(color, 0.061, 0.008, 0.009, s * 0.127, 0.373, -0.193);
+  }
+  carrier.fit(joint(body, 'armor', 0, 0));
+  const plate = new Garment();
+  for (const s of [-1, 1]) {
+    plate.panel(0x486078, 0.085, 0.11, 0.057, s * 0.205, 0.533, -0.024, 0, 0, -s * 0.36);
+    plate.panel(color, 0.076, 0.022, 0.06, s * 0.205, 0.531, -0.025, 0, 0, -s * 0.36);
+  }
+  plate.fit(joint(body, 'heavy', 0, 0));
+}
+
+let helmetTemplate;
+function helmet() {
+  if (!helmetTemplate) {
+    const shell = new Garment();
+    shell.add(shaped([[0.029, 0.122, 0.137], [0.042, 0.124, 0.141], [0.095, 0.108, 0.123],
+      [0.136, 0.073, 0.086], [0.156, 0.036, 0.044], [0.159, 0.012, 0.014]], 0.88, 32), 0x66735e);
+    shell.add(shaped([[0.017, 0.121, 0.135], [0.029, 0.125, 0.14], [0.041, 0.124, 0.143]], 0.88, 32), BLACK);
+    for (const s of [-1, 1]) {
+      shell.panel(WEBBING, 0.018, 0.054, 0.126, s * 0.115, 0.048, 0.007);
+      shell.panel(BLACK, 0.014, 0.021, 0.097, s * 0.125, 0.046, -0.01);
+      shell.cord(WEBBING, 0.009, [[s * 0.117, 0.021, -0.022], [s * 0.093, -0.065, -0.047],
+        [s * 0.052, -0.113, -0.06], [0, -0.121, -0.084]]);
+      for (let j = 0; j < 4; j++) shell.panel(TRIM, 0.011, 0.011, 0.007, s * 0.132, 0.046, j * 0.021 - 0.05);
+    }
+    shell.panel(BLACK, 0.075, 0.048, 0.023, 0, 0.052, -0.137);
+    shell.panel(TRIM, 0.042, 0.032, 0.018, 0, 0.052, -0.153);
+    helmetTemplate = new THREE.Group();
+    shell.fit(helmetTemplate);
+  }
+  return helmetTemplate.clone();
+}
+
 function makeBody(c, team) {
   const color = TEAMS[team]?.hex ?? 0xb5a280;
   const width = c.id === 'manager' ? 0.208 : c.id === 'coffee' ? 0.173 : 0.191;
@@ -436,6 +513,7 @@ function makeBody(c, team) {
   const torso = joint(hips, 'torso', 0, 0.08);
   uniform(torso, c, color, width);
   vest(torso, c, team, color, width);
+  equipment(torso, color);
   for (const s of [-1, 1]) {
     leg(hips, s, c);
     arm(torso, s, width + 0.025, c, color);
@@ -531,6 +609,11 @@ export class CharacterRig {
     const def = {};
     buildHead(this.head, this.char, skin, def);
     this.vapeOrigin = def.vapeOrigin || null;
+    this.helmet = helmet();
+    this.head.add(this.helmet);
+    this.armor = this.torso.getObjectByName('armor');
+    this.heavy = this.torso.getObjectByName('heavy');
+    this.helmet.visible = this.armor.visible = this.heavy.visible = false;
 
     this.hold = new THREE.Group();
     this.hold.position.set(0.1, 0.36, -0.28);
@@ -561,10 +644,11 @@ export class CharacterRig {
     this.muzzle = null;
     if (!type) { this.poseArms(null, null); return; }
     const w = buildWeapon(type);
+    makeExchange(w);
     w.traverse(o => { if (o.isMesh) o.castShadow = true; });
     this.hold.add(w);
     this.muzzle = w.userData.parts.muzzle;
-    const g = GRIPS[type];
+    const g = this.grip = GRIPS[type];
     if (type === 'knife') {
       this.hold.position.set(0.24, 0.12, -0.3);
       this.hold.rotation.set(0.5, 0, 0);
@@ -623,6 +707,9 @@ export class CharacterRig {
 
   // state: { speed, crouch, pitch, alive, onGround }
   update(dt, st) {
+    this.helmet.visible = st.helmet?.hp > 0;
+    this.armor.visible = st.armor?.hp > 0;
+    this.heavy.visible = this.armor.visible && st.armor.tier === 2;
     this.contact.visible = st.onGround && st.alive;
     if (!st.alive) {
       this.deadT = Math.min(1, this.deadT + dt * 2.6);

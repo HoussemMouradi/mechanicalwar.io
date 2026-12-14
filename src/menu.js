@@ -55,7 +55,7 @@ export class Menu {
     this.scene.add(this.rim, edge);
 
     this.turn = 0;
-    this.previewType = 'ak47';
+    this.previewType = 'plus';
     this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize = () => {
       const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);

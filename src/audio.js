@@ -8,6 +8,7 @@ const SHOT = {
   ak47: { freq: 800, q: 0.7, len: 0.24, gain: 0.8, thump: 85 },
   m4a4: { freq: 1100, q: 0.7, len: 0.2, gain: 0.65, thump: 100 },
   awp: { freq: 500, q: 0.5, len: 0.7, gain: 1.1, thump: 55 },
+  plus: { freq: 490, q: 0.59, len: 0.56, gain: 0.93, thump: 61 },
   rpg: { freq: 350, q: 0.4, len: 0.5, gain: 0.9, thump: 50 },
 };
 
@@ -103,6 +104,10 @@ export class Audio {
     const s = SHOT[type];
     const dest = this.out(pos);
     if (!s) { this.knife(pos); return; }
+    if (type === 'plus') {
+      for (const freq of [392, 493.88]) this.tone({ freq, len: 0.51, gain: 0.12, type: 'sawtooth', dest, to: 0.82 });
+      this.tone({ freq: 69, len: 0.54, gain: 0.17, type: 'triangle', dest, to: 4.7 });
+    }
     this.burst({ freq: s.freq * 2.5, q: 0.4, len: 0.03, gain: s.gain * 0.9, type: 'highpass', dest });
     this.burst({ freq: s.freq, q: s.q, len: s.len, gain: s.gain, dest, sweep: 0.35 });
     this.tone({ freq: s.thump, len: s.len * 0.8, gain: s.gain * 0.9, dest, to: 0.4 });
@@ -129,13 +134,14 @@ export class Audio {
     this.burst({ freq: 3500, q: 3, len: 0.03, gain: 0.3, type: 'bandpass', dest: this.master });
   }
 
-  reload(type) {
+  reload(type, cue) {
     if (!this.ensure()) return;
-    const d = this.master;
-    const polymerMag = type === 'ump45' || type === 'scar';
-    this.burst({ freq: polymerMag ? 1400 : 2200, q: 4, len: 0.05, gain: 0.35, dest: d, delay: 0.1 });
-    this.burst({ freq: polymerMag ? 1100 : 1600, q: 4, len: 0.06, gain: 0.4, dest: d, delay: type === 'awp' ? 1.2 : 0.8 });
-    this.burst({ freq: type === 'ump45' ? 2300 : 2800, q: 5, len: 0.05, gain: 0.45, dest: d, delay: type === 'awp' ? 2.4 : 1.4 });
+    const dest = this.master;
+    const pitch = type === 'glock' ? 1.32 : type === 'plus' ? 0.64 : 1;
+    const [freq, len, gain] = [[3200, 0.054, 0.19], [1320, 0.135, 0.33], [940, 0.11, 0.44], [2700, 0.078, 0.27]][cue];
+    this.burst({ freq: freq * pitch, q: 3, len, gain, dest, sweep: 0.55 });
+    if (cue >= 2) this.burst({ freq: freq * pitch * 1.7, q: 4, len: 0.059, gain: 0.23, delay: 0.048, dest });
+    if (type === 'plus') this.tone({ freq: 178 + 72 * cue, to: 1.72, len: 0.28, gain: 0.22, dest });
   }
 
   step(pos, surface = 'carpet') {

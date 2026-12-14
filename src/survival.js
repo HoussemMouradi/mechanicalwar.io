@@ -32,6 +32,9 @@ const central = [
 export const SUPPLY_SPOTS = [
   ...[-1, 1].flatMap(side => spawnKit.map((kind, i) => ({ kind, x: side * 34, y: 0.16, z: side * (i * 1.3 - 4) }))),
   ...central.map(([kind, x, z]) => ({ kind, x, y: 0.16, z })),
+  ...[-1, 1].flatMap(side => ['frag', 'smoke'].map((kind, i) => ({
+    kind, x: side * 25.9, y: 0.894, z: side * 6.1 + (i ? 1 : -1),
+  }))),
 ];
 
 export function emptyBag() { return { bandage: 0, firstaid: 0, energy: 0, frag: 0, smoke: 0 }; }
@@ -75,7 +78,7 @@ export function stepGrenade(g, dt, colliders, bounds) {
     g.y = radius; g.vy = Math.abs(g.vy) > 0.75 ? Math.abs(g.vy) * 0.4 : 0;
     const friction = Math.pow(0.055, dt); g.vx *= friction; g.vz *= friction;
   }
-  if (g.y > 3.4 - radius) { g.y = 3.4 - radius; g.vy = -Math.abs(g.vy) * 0.4; }
+  if (g.y > 6.6 - radius) { g.y = 6.6 - radius; g.vy = -Math.abs(g.vy) * 0.4; }
   for (const [axis, v, min, max] of [['x', 'vx', bounds.minX, bounds.maxX], ['z', 'vz', bounds.minZ, bounds.maxZ]]) {
     if (g[axis] < min + radius || g[axis] > max - radius) {
       g[axis] = Math.max(min + radius, Math.min(max - radius, g[axis])); g[v] *= -0.43;

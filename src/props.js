@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { HALL } from './atrium.js';
 import { PROPS } from './config.js';
 import { materials } from './textures.js';
 import { StaticBatch, beveledBoxGeo } from './geometry.js';
 
 export const GRAVITY = 20;
-export const CEILING = 3.4;
+export const CEILING = HALL.top;
 
 const matCache = new Map();
 function pm(key, params) {
@@ -85,6 +86,25 @@ function officeChair(g, M, variant) {
     [0.503, 0, 0, -0.27],
   ], 0.041), seat);
 
+  // Swept aluminium yoke, adjustable lumbar pad and upholstered headrest.
+  const spar = (mat, points, radius) => part(g, new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p))), 10, radius, 6), mat);
+  for (const s of [-1, 1]) {
+    spar(shell, [[s * 0.026, -0.07, -0.18], [s * 0.08, 0.06, -0.253],
+      [s * 0.16, 0.168, -0.234], [s * 0.179, 0.34, -0.252], [s * 0.175, 0.462, -0.281]], 0.018);
+    spar(M.metal, [[s * 0.051, 0.043, -0.245], [s * 0.143, 0.155, -0.248],
+      [s * 0.162, 0.28, -0.265], [s * 0.176, 0.45, -0.294]], 0.006);
+    part(g, beveledBoxGeo(0.018, 0.119, 0.026), M.metal, s * 0.077, 0.495, -0.276, -0.19);
+    part(g, beveledBoxGeo(0.069, 0.014, 0.225, 0.005), seat, s * 0.265, 0.162, -0.006);
+    part(g, new THREE.CylinderGeometry(0.016, 0.016, 0.029, 12), M.metal, s * 0.265, -0.046, -0.019, 0, 0, Math.PI / 2);
+  }
+  part(g, beveledBoxGeo(0.295, 0.115, 0.065, 0.028), shell, 0, 0.56, -0.269, -0.12);
+  part(g, beveledBoxGeo(0.277, 0.107, 0.066, 0.028), seat, 0, 0.558, -0.246, -0.12);
+  part(g, beveledBoxGeo(0.16, 0.04, 0.035), shell, 0, 0.477, -0.298);
+  for (const x of [-0.038, 0, 0.038]) part(g, new THREE.BoxGeometry(0.016, 0.024, 0.004),
+    variant ? M.blueTrim : M.orangeTrim, x, 0.477, -0.317, 0, 0, -0.37);
+  for (let i = 0; i < 5; i++) part(g, beveledBoxGeo(0.254, 0.012, 0.023, 0.005),
+    shell, 0, 0.116 + i * 0.019, -0.245);
   part(g, beveledBoxGeo(0.3, 0.04, 0.32, 0.009), shell, 0, -0.077, -0.037);
   part(g, beveledBoxGeo(0.073, 0.288, 0.042), shell, 0, 0.05, -0.224, -0.1);
   part(g, beveledBoxGeo(0.265, 0.057, 0.024), shell, 0, 0.159, -0.236);
@@ -100,7 +120,10 @@ function officeChair(g, M, variant) {
     const x = Math.cos(a), z = Math.sin(a);
     part(g, new THREE.BoxGeometry(0.295, 0.032, 0.042), shell, x * 0.135, -0.37, z * 0.135, 0, -a, -0.26);
     part(g, new THREE.BoxGeometry(0.032, 0.061, 0.033), shell, x * 0.268, -0.427, z * 0.268);
-    part(g, new THREE.CylinderGeometry(0.036, 0.036, 0.054, 10), shell, x * 0.268, -0.464, z * 0.268, Math.PI / 2, 0, a);
+    for (const s of [-1, 1]) {
+      part(g, new THREE.CylinderGeometry(0.036, 0.036, 0.019, 12), shell,
+        x * 0.268 - s * z * 0.02, -0.464, z * 0.268 + s * x * 0.02, Math.PI / 2, -a);
+    }
   }
 }
 
