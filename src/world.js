@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { buildAtrium, hangingGarden, polishAisle, HALL } from './atrium.js';
+import { dressOffice } from './studio.js';
 import { hatchback, overdrive } from './motors.js';
 import { materials, TEX } from './textures.js';
 import { StaticBatch, boxGeo, beveledBoxGeo, planeGeo, trs } from './geometry.js';
-import { buildPropMesh } from './props.js';
 import { PROPS } from './config.js';
 
 export const WALL_H = 3.4;
@@ -166,7 +166,7 @@ export function buildWorld(scene, quality) {
       for (let n = 0; n < 3 + Math.abs(Math.round(x / 2.5)) % 5; n++) {
         deco(boxGeo(2.38, 0.022, 0.10), M.greyPlastic, trs(x, 2.61 - n * 0.08, z + inward * 0.13, inward * 0.2), false);
       }
-      if (inward < 0 && !quality.shadows) {
+      if (inward < 0) {
         batch.add(planeGeo(2.32, 3.6), M.windowLight, trs(x - 0.7, 0.008, z - 2.6, -Math.PI / 2, 0, -0.2), { cast: false, receive: false });
       }
     }
@@ -346,8 +346,8 @@ export function buildWorld(scene, quality) {
   solid(-3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
   solid(3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
   solid(0, 0, -21.6, 5.9, 0.75, 0.7, M.wood, { radar: false });
-  stamp(buildPropMesh('monitor', 5), -1.2, 0.99, -21.7, Math.PI);
-  stamp(buildPropMesh('monitor', 4), 1.2, 0.99, -21.7, Math.PI);
+  prop('monitor', -1.2, 0.75, -21.7, Math.PI, 5);
+  prop('monitor', 1.2, 0.75, -21.7, Math.PI, 4);
   gun('rpg', 0, 1.1, -20.6);
   prop('phone', 2.2, 1.1, -20.5, 0.3);
   prop('stapler', -2, 1.1, -20.6, -0.4);
@@ -476,95 +476,27 @@ export function buildWorld(scene, quality) {
   prop('bin', 23.2, 0, 27.2);
 
   /* ---------- open plan ---------- */
-  const podMonitorVariants = [0, 1, 2, 3, 4, 5];
   let podIndex = 0;
   function deskPod(cx, cz) {
-    const TOP = 0.75;
-    groundShadow(cx, cz, 3.15, 1.72);
-    for (const row of [-1, 1]) {
-      const rz = cz + row * 0.43;
-      solid(cx, TOP - 0.04, rz, 3.2, 0.04, 0.8, M.wood, { radar: false });
-      // Powder-coated beam frame, adjustable feet and hardwood edge band.
-      for (const ex of [-1.57, 0, 1.57]) {
-        trim(M.frame, cx + ex, 0.043, rz, 0.077, 0.047, 0.71);
-        trim(M.frame, cx + ex, 0.68, rz, 0.082, 0.063, 0.69);
-        for (const offset of [-0.235, 0.235]) {
-          trim(M.frame, cx + ex, 0.37, rz + offset, 0.064, 0.64, 0.082);
-          trim(M.metal, cx + ex, 0.19, rz + offset, 0.066, 0.19, 0.084);
-          trim(M.blackPlastic, cx + ex, 0.016, rz + offset, 0.081, 0.032, 0.081);
-        }
-      }
-      trim(M.darkWood, cx, 0.714, cz + row * 0.827, 3.19, 0.009, 0.012);
-      trim(M.frame, cx, 0.601, cz + row * 0.204, 3.11, 0.14, 0.085);
-      trim(cx < 0 ? M.orangeTrim : M.blueTrim, cx, 0.683, cz + row * 0.725, 3.07, 0.009, 0.032);
-      colliders.push({ x: cx, y: TOP / 2, z: rz, hx: 1.6, hy: TOP / 2, hz: 0.4 });
-      for (const side of [-0.8, 0.8]) {
-        const dx = cx + side;
-        const facing = row < 0 ? Math.PI : 0;
-        const mz = cz + row * 0.12;
-        const v = podMonitorVariants[(podIndex++) % 6];
-        stamp(buildPropMesh('monitor', v), dx - 0.3, TOP + 0.24, mz, facing);
-        stamp(buildPropMesh('monitor', v + 1), dx + 0.3, TOP + 0.24, mz, facing + (row < 0 ? 0.2 : -0.2));
-        const accent = cx < 0 ? M.orangeTrim : M.blueTrim;
-        const deskMat = podIndex % 3 ? M.leather : M.frame;
-        deco(beveledBoxGeo(0.77, 0.006, 0.369, 0.002), deskMat, trs(dx + row * 0.067, TOP + 0.003, cz + row * 0.618), false);
-        trim(accent, dx + row * 0.067, TOP + 0.0062, cz + row * 0.792, 0.75, 0.001, 0.003);
-        const mouseX = dx + row * 0.325, mouseZ = cz + row * 0.626;
-        deco(new THREE.SphereGeometry(1, 12, 8), M.blackPlastic, trs(mouseX, TOP + 0.012, mouseZ, 0, 0.14, 0, [0.038, 0.028, 0.06]));
-        trim(accent, mouseX - 0.003, TOP + 0.039, mouseZ - row * 0.019, 0.004, 0.003, 0.024);
-        const cable = new THREE.CatmullRomCurve3([[0.318, 0.77, 0.58], [0.358, 0.758, 0.394],
-          [0.152, 0.757, 0.283], [0.087, 0.762, 0.145]].map(([x, y, z]) => new THREE.Vector3(x * row, y, z * row)));
-        deco(new THREE.TubeGeometry(cable, 10, 0.0026, 4), M.blackPlastic, trs(dx, 0, cz), false);
-        // Articulated task light, desk succulent and loose sticky notes.
-        if (podIndex % 2) {
-          const lx = dx - 0.687;
-          deco(new THREE.CylinderGeometry(0.061, 0.072, 0.016, 16), M.frame, trs(lx, TOP + 0.011, cz + row * 0.274));
-          for (const [x, y, angle, length] of [[-0.037, 0.923, 0.24, 0.34], [0.044, 1.193, -0.84, 0.32]]) {
-            deco(boxGeo(0.017, length, 0.02), M.frame, trs(lx + x, y, cz + row * 0.274, 0, 0, angle));
-          }
-          deco(new THREE.CylinderGeometry(0.032, 0.073, 0.074, 16), accent, trs(lx + 0.188, 1.267, cz + row * 0.274, 0, 0, 0.55));
-          deco(new THREE.CylinderGeometry(0.067, 0.067, 0.005, 16), M.lightPanel, trs(lx + 0.207, 1.236, cz + row * 0.274, 0, 0, 0.55), false);
-        } else {
-          const plant = buildPropMesh('plant', podIndex);
-          plant.scale.setScalar(0.43);
-          stamp(plant, dx + 0.685, TOP + 0.172, cz + row * 0.303, podIndex);
-        }
-        for (let n = 0; n < podIndex % 4; n++) {
-          deco(planeGeo(0.069, 0.071), bookMats[(podIndex + n) % 6],
-            trs(dx - 0.206 + n * 0.074, TOP + 0.297, mz + row * 0.03, -0.19 * row, facing, 0.12 * Math.sin(n + dx)), false);
-        }
-        // Scattered review sheets stay flat under the movable desk equipment.
-        if (podIndex % 3 !== 0) {
-          const shift = podIndex % 5 === 1 ? 0.56 : -0.56;
-          deco(planeGeo(0.214, 0.291), M.whitePlastic, trs(dx + shift, TOP + 0.002, cz + row * 0.49, -Math.PI / 2, 0, 0.13), false);
-          deco(planeGeo(0.297, 0.21), M.blueprint, trs(dx + shift, TOP + 0.003, cz + row * 0.56, -Math.PI / 2, 0, facing - 0.17), false);
-        }
-        prop('keyboard', dx, TOP + 0.006, cz + row * 0.62, facing, podIndex);
-        if (podIndex % 3 === 0) prop('mug', dx + 0.55, TOP, cz + row * 0.6, 0, podIndex);
-        if (podIndex % 5 === 1) prop('phone', dx - 0.6, TOP, cz + row * 0.58, row < 0 ? 0.3 : Math.PI - 0.3);
-        const tower = dx + 0.558;
-        deco(beveledBoxGeo(0.22, 0.457, 0.45), M.blackPlastic, trs(tower, 0.25, cz + row * 0.5));
-        deco(planeGeo(0.196, 0.414), M.vent, trs(tower, 0.239, cz + row * 0.726, 0, facing), false);
-        trim(accent, tower - 0.094, 0.235, cz + row * 0.727, 0.005, 0.391, 0.005);
-        trim(M.lightPanel, tower + 0.079, 0.455, cz + row * 0.727, 0.016, 0.005, 0.005);
-        const filing = dx - 0.55;
-        deco(beveledBoxGeo(0.335, 0.55, 0.56), M.frame, trs(filing, 0.32, cz + row * 0.442));
-        for (let n = 0; n < 3; n++) {
-          const y = 0.145 + n * 0.18;
-          deco(beveledBoxGeo(0.322, 0.17, 0.018, 0.006), M.greyPlastic, trs(filing, y, cz + row * 0.73));
-          trim(M.frame, filing, y + 0.045, cz + row * 0.747, 0.117, 0.014, 0.027);
-        }
-        const chair = buildPropMesh('chair', podIndex);
-        stamp(chair, dx, PROPS.chair.half[1], cz + row * 1.3, (row < 0 ? 0 : Math.PI) + Math.sin(podIndex * 4.7) * 0.24);
-        groundShadow(dx, cz + row * 1.3, 0.45, 0.45);
-        colliders.push({ x: dx, y: 0.25, z: cz + row * 1.3, hx: 0.27, hy: 0.25, hz: 0.27 });
-      }
+    // Each bay is an independent piece of furniture. Only the acoustic
+    // partition and its conduit stay fixed when the workstations move.
+    for (const row of [-1, 1]) for (const side of [-0.8, 0.8]) {
+      const x = cx + side, facing = row < 0 ? Math.PI : 0;
+      const v = podIndex++;
+      prop('desk', x, 0, cz + row * 0.43, facing, Number(cx > 0));
+      prop('monitor', x - row * 0.3, 0.75, cz + row * 0.19, facing + 0.13, v);
+      prop('monitor', x + row * 0.3, 0.75, cz + row * 0.19, facing - 0.13, v + 1);
+      prop('keyboard', x, 0.757, cz + row * 0.62, facing, v);
+      prop('disc', x + row * 0.57, 0.754, cz + row * 0.613, facing - 0.18);
+      prop('succulent', x + row * 0.683, 0.75, cz + row * 0.292, v, v);
+      if (v % 3 === 0) prop('phone', x - row * 0.534, 0.75, cz + row * 0.612, facing + 0.11);
+      else prop('mug', x - row * 0.545, 0.75, cz + row * 0.615, facing + 0.42, v);
+      prop('chair', x, 0, cz + row * 1.3, facing + Math.PI + Math.sin(v * 4.7) * 0.24, v);
     }
     solid(cx, 0, cz, 3.3, 1.3, 0.06, M.fabric);
     solid(cx, 1.3, cz, 3.34, 0.03, 0.08, M.frame, { collide: false });
-    // Cable tray and modest under-desk bracing give the desks construction detail.
-    solid(cx, 0.47, cz, 3.06, 0.075, 0.19, M.darkMetal, { collide: false });
-    radar.push({ x: cx, z: cz, hx: 1.6, hz: 0.83, tall: false });
+    for (const s of [-1, 1]) trim(M.metal, cx + 1.625 * s, 0.658, cz, 0.03, 1.315, 0.072);
+    trim(M.frame, cx, 0.059, cz, 3.32, 0.118, 0.081);
   }
   for (const x of [-18.5, -6, 6, 18.5]) for (const z of [-8, 8]) deskPod(x, z);
 
@@ -824,6 +756,7 @@ export function buildWorld(scene, quality) {
     deco(boxGeo(0.055, 0.17, 0.11), M.red, trs(x, 1.03, z + 0.62), false);
   }
 
+  dressOffice({ M, deco, trim, prop, trs });
   const meshes = batch.build(root);
   for (const m of meshes) {
     if (m.material === M.contactShadow || m.material === M.windowLight) {
@@ -859,7 +792,20 @@ export function buildWorld(scene, quality) {
   });
 
   const lights = addLights(scene, quality);
-  return { root, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights };
+  // Update the same array used by movement, cover and thrown-object physics.
+  // Resting furniture is solid. Nothing invisible stays behind when lifted.
+  const permanent = colliders.length;
+  function syncFurniture(props) {
+    colliders.length = permanent;
+    for (const p of props.values()) {
+      const { half, solid } = PROPS[p.type];
+      if (!solid || p.state !== 'rest') continue;
+      const chair = p.type === 'chair';
+      colliders.push({ x: p.x, y: p.y - half[1] + solid / 2, z: p.z, propId: p.id,
+        hx: chair ? 0.27 : half[0], hy: solid / 2, hz: chair ? 0.27 : half[2] });
+    }
+  }
+  return { root, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
 }
 
 // yaw -PI/2 faces +x (towards the enemy), +PI/2 faces -x.
@@ -870,10 +816,10 @@ export const SPAWNS = {
 
 function addLights(scene, quality) {
   const lights = [];
-  scene.fog = new THREE.FogExp2(0x97b1c9, 0.0078);
+  scene.fog = new THREE.FogExp2(0xa6c2d6, 0.0083);
   scene.add(new THREE.HemisphereLight(0xc3deff, 0x92725e, 0.75));
 
-  const sun = new THREE.DirectionalLight(0xffdeb0, quality.shadows ? 5.1 : 1.14);
+  const sun = new THREE.DirectionalLight(0xffd49a, quality.shadows ? 5.65 : 1.14);
   sun.position.set(46, 52, 33);
   sun.target.position.set(0, 0, 0);
   scene.add(sun, sun.target);
@@ -887,7 +833,7 @@ function addLights(scene, quality) {
 
   // Three r160 uses the viewing camera's layers for both shadow passes.
   // Clip away everything above the lamps using the vertical key's near plane.
-  const overhead = new THREE.DirectionalLight(0xc8dcff, quality.shadows ? 1.24 : 1.32);
+  const overhead = new THREE.DirectionalLight(0xbcd9ff, quality.shadows ? 1.12 : 1.32);
   overhead.position.set(0, 40, 0);
   overhead.target.position.set(0, 0, 0);
   scene.add(overhead, overhead.target);
@@ -903,8 +849,8 @@ function addLights(scene, quality) {
 
   const spots = [
     [0, 0, 0x7dffff, 18], [-18.5, -8, 0xfff1dc, 12], [18.5, 8, 0xe3edee, 12], [-18.5, 8, 0xfff1dc, 12], [18.5, -8, 0xe3edee, 12],
-    [-34, 0, 0xffd7a1, 9], [34, 0, 0xc5e0ed, 9], [15, 21.5, 0xa6cdda, 14], [-15, -21.5, 0xfff1dc, 12], [15, -21.5, 0xffe0b0, 12],
-    [-15, 21.5, 0xfff1dc, 12], [0, -21, 0xfff1dc, 10], [-6, -8, 0xfff1dc, 10], [6, 8, 0xfff1dc, 10], [0, 22, 0xfff1dc, 10], [-34, 20, 0xffb070, 10],
+    [-34, 0, 0xffd7a1, 9], [34, 0, 0xc5e0ed, 9], [15, 21.5, 0x78cdff, 23], [-15, -21.5, 0xfff1dc, 12], [15, -21.5, 0xffe0b0, 12],
+    [-15, 21.5, 0xffaf68, 23], [0, -21, 0xfff1dc, 10], [-6, -8, 0xfff1dc, 10], [6, 8, 0xfff1dc, 10], [0, 22, 0xfff1dc, 10], [-34, 20, 0xffb070, 10],
   ];
   for (const [x, z, color, power] of spots.slice(0, quality.lights)) {
     const l = new THREE.SpotLight(color, power * (Math.abs(z) < 13 && Math.abs(x) < 27 ? 1.35 : 2.25), 14, 1.2, 0.85, 1.3);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeExchange } from './motion.js';
 import { hatchback, overdrive } from './motors.js';
-import { glovedHand } from './gloves.js';
+import { glovedHand, attachSleeves } from './gloves.js';
 import { compactChildren, boxGeo, beveledBoxGeo } from './geometry.js';
 
 // Original procedural game props. +Z faces the player. All finishes, including
@@ -40,6 +40,16 @@ function finish(kind, seed) {
       ctx.lineTo(x + (rng() - 0.5) * 11, y + 1 + rng() ** 3 * 34); ctx.stroke();
     }
   }
+  // Soft scuff clusters break up broad uniform patches without repeating
+  // a harsh scratch at every UV seam.
+  for (let j = 0; j < 26; j++) {
+    const x = rng() * size, y = rng() * size, radius = 8 + rng() * 64;
+    const mark = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    mark.addColorStop(0, j % 3 ? '#130e0b24' : '#faffec3a');
+    mark.addColorStop(1, '#756b6400');
+    ctx.fillStyle = mark;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
   const map = new THREE.CanvasTexture(base);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 8;
@@ -54,7 +64,7 @@ function printAtlas() {
   const c = canvas.getContext('2d');
   editions.forEach((name, i) => {
     c.save(); c.translate(0, 128 * i);
-    c.fillStyle = '#ccdbdf';
+    c.fillStyle = '#e0eaef';
     c.font = 'bold 56px sans-serif'; c.fillText(name, 135, 68);
     c.font = 'bold 27px monospace'; c.fillText('MW   /   ' + String(i + 1).padStart(2, '0'), 137, 101);
     for (let j = 0; j < 9; j++) c.fillRect(400 + j * 11, 28, 4 + (5 * j) % 6, 70);
@@ -64,6 +74,8 @@ function printAtlas() {
       c.fillRect(17 + j * 31, 27, 21, 73);
     }
     c.restore();
+    c.fillStyle = ['#ffa648', '#64cbf4', '#61d8b8', '#efa332', '#ef7357'][i % 5];
+    c.fillRect(22, i * 128 + 111, 474, 5);
   });
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -75,6 +87,7 @@ function mats() {
   if (MAT) return MAT;
   const steel = finish('metal', 3181), rubber = finish('polymer', 871);
   const coat = (color, roughness, metalness, map = steel) => new THREE.MeshStandardMaterial({
+    vertexColors: true, envMapIntensity: map === rubber ? 0.72 : 1.23,
     color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00035 : 0.00013,
   });
   MAT = {
@@ -88,7 +101,7 @@ function mats() {
     tan: coat(0xa99676, 0.87, 0.08, rubber),
     anodizedTan: coat(0xb89766, 0.57, 0.67),
     recess: new THREE.MeshStandardMaterial({ color: 0x0c1014, roughness: 0.95 }),
-    lens: new THREE.MeshStandardMaterial({ color: 0x134363, roughness: 0.1, metalness: 0.62, emissive: 0x092338 }),
+    lens: new THREE.MeshPhysicalMaterial({ color: 0x105378, roughness: 0.12, metalness: 0.66, emissive: 0x062237, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.75 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x22847d, roughness: 0.13, metalness: 0.3, transparent: true, opacity: 0.32, depthWrite: false }),
     redDot: new THREE.MeshBasicMaterial({ color: 0xff4622 }),
     brass: coat(0xd9a054, 0.46, 0.84),
@@ -763,6 +776,21 @@ export function buildWeapon(type) {
     builders[type](g, mats());
     g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     compactChildren(g);
+    // Pick out the fine chamfers with a worn satin finish. Tint is baked
+    // once into shared geometry, including the animated submeshes.
+    g.traverse(o => {
+      if (!o.isMesh || !o.material.vertexColors) return;
+      const { normal, position } = o.geometry.attributes;
+      const tint = new THREE.BufferAttribute(new Float32Array(normal.count * 3), 3);
+      for (let i = 0; i < normal.count; i++) {
+        const [x, y, z] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+        const chamfer = 1 - THREE.MathUtils.smoothstep(Math.abs(Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - 0.707), 0.005, 0.038);
+        const wear = 0.53 + 0.27 * Math.cos(position.getZ(i) * 616) + 0.2 * Math.sin(position.getX(i) * 435);
+        const light = 0.94 + 0.068 * Math.max(0, y) + chamfer * wear * (0.24 + 0.38 * o.material.metalness);
+        tint.setXYZ(i, light, light, light);
+      }
+      o.geometry.setAttribute('color', tint);
+    });
     protoCache.set(type, g);
   }
   const clone = protoCache.get(type).clone(true);
@@ -800,12 +828,14 @@ export function buildViewmodel(type, sleeveColor) {
     const left = glovedHand(type, true, sleeveColor);
     left.position.set(...grip.l);
     weapon.add(left);
+    left.userData.base = left.position.clone();
     weapon.userData.parts.leftHand = left;
   }
   holder.position.set(...grip.view);
   weapon.rotation.set(...grip.vr);
   holder.userData.base = new THREE.Vector3(...grip.view);
   holder.userData.weapon = weapon;
+  attachSleeves(holder, [right, weapon.userData.parts.leftHand].filter(Boolean));
   holder.traverse(o => { if (o.isMesh) { o.castShadow = !o.material.transparent; o.receiveShadow = true; o.frustumCulled = false; } });
   return holder;
 }

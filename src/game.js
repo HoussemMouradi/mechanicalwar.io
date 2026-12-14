@@ -7,21 +7,22 @@ import {
   MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAMS, WEAPONS, PROPS, QUALITY, charById,
 } from './config.js';
 import { recoilImpulse, recoilFrame, exchange, reloadPose, latchPose, remotePose } from './motion.js';
-import { distantPickup } from './geometry.js';
+import { distantPickup, planeGeo } from './geometry.js';
 import { hatchback } from './motors.js';
 import { HALL, sunlight } from './atrium.js';
+import { fitSleeves } from './gloves.js';
 import { buildWorld, WALL_H } from './world.js';
 import { CharacterRig } from './characters.js';
 import { buildWeapon, buildViewmodel } from './weapons.js';
-import { buildPropMesh, compactProp, PropInstances, stepProp } from './props.js';
+import { buildPropMesh, carryView, PropInstances, stepProp } from './props.js';
 import { Effects } from './fx.js';
 import { audio } from './audio.js';
 import { Hud, weaponLabel } from './hud.js';
 import { Net } from './net.js';
 import { Host } from './host.js';
-import { setAnisotropy } from './textures.js';
+import { setAnisotropy, materials } from './textures.js';
 import { TouchControls, isTouchDevice } from './touch.js';
-import { SUPPLIES } from './survival.js';
+import { SUPPLIES, clearSegment } from './survival.js';
 import { buildSupply, disposeSupply, SmokeEffects } from './supplies.js';
 import { createOfficeEnvironment, OfficeAOPass, OfficeWorldPass, renderPixelRatio } from './graphics.js';
 
@@ -31,6 +32,7 @@ const INTERACT_RANGE = 2.5;
 const now = () => performance.now();
 const v3 = () => new THREE.Vector3();
 const _head = new THREE.Vector3();
+const pickupShadow = planeGeo(1, 1);
 
 export class Game {
   constructor({ profile, settings, onStatus, onFail, onPauseChange }) {
@@ -162,7 +164,19 @@ export class Game {
       vp.clear = false;
       vp.clearDepth = true;
       this.composer.addPass(vp);
-      this.composer.addPass(new OutputPass());
+      // Finish the HDR image inside the existing output pass. Keep the HUD
+      // independent, with a gentle highlight rolloff and cool shadow detail.
+      const output = new OutputPass();
+      output.material.fragmentShader = output.material.fragmentShader.replace('// color space', `
+        vec3 rgb = gl_FragColor.rgb;
+        float brightness = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        vec2 edge = 2.0 * vUv - 1.0;
+        rgb = mix(vec3(brightness), rgb, 1.09);
+        rgb *= mix(vec3(0.96, 1.01, 1.065), vec3(1.05, 1.018, 0.961), smoothstep(0.08, 0.67, brightness));
+        rgb += 0.042 * rgb * (1.0 - rgb) * (brightness - 0.36);
+        gl_FragColor.rgb = clamp(rgb * (1.0 - 0.088 * dot(edge, edge)), 0.0, 1.0);
+      `);
+      this.composer.addPass(output);
       this.composer.setSize(innerWidth, innerHeight);
     } else {
       this.renderer.autoClear = false;
@@ -245,6 +259,9 @@ export class Game {
     }
     this.propInstances.reset();
     this.props.clear();
+    this.world.syncFurniture(this.props);
+    this.me.prop = null;
+    if (this.me.slot === 'prop') this.equip('secondary', true);
     this.clearSupplies();
     if (this.me.inv.primary) this.me.inv.primary.gunId = null;
     if (this.me.prop) { this.me.prop = null; if (this.me.slot === 'prop') this.equip('secondary', true); }
@@ -307,10 +324,7 @@ export class Game {
         if (e.button === 2) { this.mouse.right = true; this.toggleScope(); }
       },
       mouseup: e => {
-        if (e.button === 0) {
-          this.mouse.left = false;
-          if (this.me.slot === 'prop' && this.wep.charge > 0) this.throwProp(this.wep.charge);
-        }
+        if (e.button === 0) this.releaseFire();
         if (e.button === 2) this.mouse.right = false;
       },
       mousemove: e => {
@@ -357,8 +371,7 @@ export class Game {
     const K = this.keys;
     if (act === 'fire') {
       if (on) { this.mouse.left = true; this.wep.fired = false; return; }
-      this.mouse.left = false;
-      if (this.me.slot === 'prop' && this.wep.charge > 0) this.throwProp(this.wep.charge);
+      this.releaseFire();
     } else if (act === 'jump') {
       if (on) K.add('Space'); else K.delete('Space');
     } else if (!on) {
@@ -366,7 +379,7 @@ export class Game {
     } else if (act === 'crouch') {
       if (K.has('ControlLeft')) K.delete('ControlLeft'); else K.add('ControlLeft');
     } else if (act === 'reload') this.startReload();
-    else if (act === 'use') this.interact();
+    else if (act === 'use') this.me.prop ? this.dropCurrent() : this.interact();
     else if (act === 'swap') this.cycleWeapon(1);
     else if (act === 'scope') this.toggleScope();
     else if (act === 'heal') this.useSupply();
@@ -387,12 +400,23 @@ export class Game {
     } catch { plain(); }
   }
 
+  releaseFire() {
+    // A quick tap can start and finish between two rendered frames.
+    const pressed = this.mouse.left;
+    this.mouse.left = false;
+    if (pressed && !this.paused && this.me.alive && this.me.slot === 'prop') this.throwProp(this.wep.charge);
+  }
+
   setPaused(p) {
     if (this.paused === p) return;
     this.paused = p;
     this.keys.clear();
     this.mouse.left = false;
-    if (p) this.unscope();
+    if (p) {
+      this.unscope();
+      this.wep.charge = 0;
+      this.hud.charge(0);
+    }
     this.onPauseChange(p);
   }
 
@@ -430,15 +454,7 @@ export class Game {
     const m = this.me;
     if (!m.alive) return;
     if (m.slot === 'prop' && m.prop) {
-      const g = new THREE.Group();
-      const mesh = compactProp(buildPropMesh(m.prop.type, m.prop.variant));
-      const big = PROPS[m.prop.type].heavy;
-      mesh.rotation.y = 0.4;
-      g.add(mesh);
-      g.userData.base = new THREE.Vector3(0.08, big ? -0.55 : -0.3, big ? -1.0 : -0.55);
-      g.userData.weapon = mesh;
-      g.position.copy(g.userData.base);
-      this.vm = g;
+      this.vm = carryView(m.prop.type, m.prop.variant, charById(m.char).sleeve);
     } else {
       const type = this.curType();
       if (!type) return;
@@ -516,17 +532,28 @@ export class Game {
     const eye = this.camera.position, fwd = this.forward();
     let best = null, bestScore = -Infinity;
     const consider = (kind, o, y) => {
-      const d = new THREE.Vector3(o.x - eye.x, y - eye.y, o.z - eye.z);
-      const dist = d.length();
-      if (dist > INTERACT_RANGE + 0.6) return;
-      const dot = d.normalize().dot(fwd);
-      if (dot < 0.9) return;
-      if (this.castWorld(eye, d, dist).dist < dist - 0.15) return;
-      const score = dot * 4 - dist;
-      if (score > bestScore) { bestScore = score; best = { kind, o }; }
+      const dx = o.x - eye.x, dy = y - eye.y, dz = o.z - eye.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > INTERACT_RANGE + 0.6 || dx * dx + dz * dz > 2.8 ** 2 || dist < 0.001) return;
+      const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist;
+      const prop = kind === 'prop';
+      const [hx, hy, hz] = prop ? PROPS[o.type].half : [0.18, 0.15, 0.18];
+      const aim = rayBox(eye, fwd, { x: o.x, y, z: o.z,
+        hx: Math.max(hx, 0.059), hy: Math.max(hy, 0.018), hz: Math.max(hz, 0.059) }, dist + 0.2);
+      if (!aim && dot < (prop ? 0.969 : 0.9)) return;
+      // The exact object under the reticle wins over proximity. Give tiny
+      // desktop pieces priority over the slab immediately beneath them.
+      const surface = prop && o.type === 'desk';
+      const score = aim ? 8 - aim.t + (surface ? -0.07 : 0) : dot * 24 - 21 - dist * 0.24;
+      if (score <= bestScore) return;
+      const point = [o.x, y + (surface ? hy - 0.001 : 0), o.z];
+      const solids = prop && PROPS[o.type].solid ? this.world.colliders.filter(b => b.propId !== o.id) : this.world.colliders;
+      if (!clearSegment([eye.x, eye.y, eye.z], point, solids)) return;
+      bestScore = score;
+      best = { kind, o };
     };
     for (const g of this.guns.values()) if (!g.heldBy) consider('gun', g, g.y);
-    for (const p of this.props.values()) if (p.state === 'rest') consider('prop', p, p.y);
+    for (const p of this.props.values()) if (p.state === 'rest' && !this.me.prop) consider('prop', p, p.y);
     for (const s of this.supplies.values()) consider('supply', s, s.y + 0.15);
     return best;
   }
@@ -579,11 +606,12 @@ export class Game {
     const m = this.me;
     if (!m.prop) return;
     const def = PROPS[m.prop.type], dir = this.forward();
-    const speed = gentle ? 2.5 : (7 + 17 * charge) * (def.heavy ? 0.62 : 1);
-    const pos = this.camera.position.clone().addScaledVector(dir, 0.6);
-    pos.y = Math.max(pos.y, m.pos.y + 0.4);
+    const disc = m.prop.type === 'disc';
+    const speed = gentle ? 2.5 : (7 + 17 * charge) * (def.heavy ? 0.62 : disc ? 1.13 : 1);
+    const pos = this.camera.position.clone().addScaledVector(dir, def.heavy ? 1.04 : 0.6);
+    pos.y = Math.max(pos.y - (def.heavy ? 0.22 : 0.085), m.pos.y + def.half[1] + 0.04);
     const vel = dir.multiplyScalar(speed).add(new THREE.Vector3(m.vel.x * 0.5, gentle ? 0.5 : 1.6, m.vel.z * 0.5));
-    this.request({ type: 'throw', id: m.prop.id, p: pos.toArray(), v: vel.toArray(), spin: gentle ? 1 : 6 + Math.random() * 8 });
+    this.request({ type: 'throw', id: m.prop.id, p: pos.toArray(), v: vel.toArray(), spin: gentle ? 1 : disc ? 22 + charge * 17 : def.heavy ? 4 + charge * 3 : 6 + Math.random() * 8 });
     if (!gentle) audio.whoosh(null);
     m.prop = null;
     this.wep.charge = 0;
@@ -875,6 +903,13 @@ export class Game {
           ring.scale.setScalar(1.32);
         }
         holder.add(ring);
+        if (proxy) {
+          const shadow = new THREE.Mesh(pickupShadow, materials().contactShadow);
+          shadow.scale.set(0.52, type === 'rpg' ? 1.56 : 1.14, 1);
+          shadow.rotation.set(-Math.PI / 2, 0, -mesh.rotation.y);
+          shadow.position.set(-Math.sin(mesh.rotation.y) * 0.14, -0.07, -Math.cos(mesh.rotation.y) * 0.14);
+          holder.add(shadow);
+        }
         this.scene.add(holder);
         g = { id, type, mesh: holder, ring, detail: mesh, proxy };
         this.guns.set(id, g);
@@ -998,7 +1033,7 @@ export class Game {
 
   syncProps(list) {
     const seen = new Set();
-    for (const [id, type, variant, x, y, z, ry, state, heldBy] of list) {
+    for (const [id, type, variant, x, y, z, ry, state, heldBy, vx, vy, vz, spin, rx, rz] of list) {
       seen.add(id);
       let p = this.props.get(id);
       if (!p) {
@@ -1008,10 +1043,13 @@ export class Game {
       }
       Object.assign(p, { x, y, z, ry, state, heldBy, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0 });
       p.mesh.visible = state !== 'held';
+      if (state === 'fly') Object.assign(p, { vx, vy, vz, spin, rx, rz, settled: false });
+      if (state === 'held' && this.remotes.has(heldBy)) this.remotes.get(heldBy).propId = id;
       this.placeProp(p);
       if (state === 'held' && heldBy === this.me.id) this.takeProp(p);
     }
     for (const id of this.props.keys()) if (!seen.has(id)) this.props.delete(id);
+    this.world.syncFurniture(this.props);
     this.propInstances.rebuild(this.props);
   }
 
@@ -1201,6 +1239,8 @@ export class Game {
         const p = this.props.get(msg.id);
         if (!p) break;
         p.state = 'held'; p.heldBy = msg.by; p.mesh.visible = false;
+        this.propInstances.syncContacts(this.props);
+        if (PROPS[p.type].solid) this.world.syncFurniture(this.props);
         if (msg.by === m.id) this.takeProp(p);
         else { const r = this.remotes.get(msg.by); if (r) r.propId = p.id; }
         break;
@@ -1215,6 +1255,8 @@ export class Game {
           spin: msg.spin, mine: msg.by === m.id && msg.harmful, hitDone: false, settled: false,
         });
         p.mesh.visible = true;
+        this.propInstances.syncContacts(this.props);
+        if (PROPS[p.type].solid) this.world.syncFurniture(this.props);
         this.placeProp(p);
         if (msg.harmful && msg.by !== m.id) audio.whoosh(new THREE.Vector3(...msg.p));
         break;
@@ -1223,6 +1265,12 @@ export class Game {
         const p = this.props.get(msg.id);
         if (!p) break;
         Object.assign(p, { state: 'rest', x: msg.x, y: msg.y, z: msg.z, ry: msg.ry, rx: 0, rz: 0, vx: 0, vy: 0, vz: 0, mine: false });
+        this.propInstances.syncContacts(this.props);
+        if (PROPS[p.type].solid) {
+          this.world.syncFurniture(this.props);
+          const box = this.overlaps(m.pos.x, m.pos.y, m.pos.z, m.crouching ? CROUCH_H : STAND_H);
+          if (box?.propId === p.id) m.pos.y = box.y + box.hy;
+        }
         this.placeProp(p);
         break;
       }
@@ -1595,12 +1643,21 @@ export class Game {
     vm.position.set(
       base.x + this.sway.x + reloadTilt * 0.018 + Math.sin(this.bobT) * 0.012 * bobAmt,
       base.y + this.sway.y - Math.abs(Math.cos(this.bobT)) * 0.012 * bobAmt - draw * 0.25 + reloadTilt * 0.095 + snap * 0.009 + breath - m.crouch * 0.01 + charge * 0.05 - useLower,
-      base.z + this.kick.z + charge * 0.18 - reloadTilt * 0.088,
+      base.z + this.kick.z + charge * 0.18 + reloadTilt * (parts.rocket ? 0.021 : -0.088),
     );
     let rx = this.kick.rx - draw * 0.9 + reloadTilt * 0.17 + snap * 0.06 - charge * 0.3;
     let ry = this.sway.x * 2 + reloadTilt * 0.22;
     let rz = this.kick.roll - reloadTilt * 0.77 + snap * 0.045 + draw * 0.28;
     if (wp.slashT > 0) { const s = Math.sin((1 - wp.slashT) * Math.PI); ry += s * 1.1; rz -= s * 0.6; rx += s * 0.3; }
+    if (m.prop) {
+      const both = vm.userData.arms.length === 2;
+      vm.position.z -= charge * (both ? 0.12 : 0.145);
+      vm.position.x += charge * (both ? 0.046 : 0.061);
+      vm.position.y += charge * (both ? 0.014 : 0.018);
+      rz -= charge * (both ? 0.085 : 0.28);
+      rx += charge * 0.26;
+      ry -= charge * 0.17;
+    }
     vm.rotation.set(rx, ry, rz);
 
     exchange(parts, this.curType(), p, this.curItem()?.ammo > 0);
@@ -1623,6 +1680,7 @@ export class Game {
       parts.bolt.rotation.z = -b * 1.1;
       parts.bolt.position.z = parts.bolt.userData.base.z + Math.max(0, b - 0.3) * 0.09;
     }
+    fitSleeves(vm);
   }
 
   updateHud(t) {
@@ -1640,7 +1698,7 @@ export class Game {
 
     let prompt = '';
     if (m.alive && this.ready) {
-      if (m.slot === 'prop' && m.prop) prompt = `<kbd>LMB</kbd> hold to wind up, release to throw the ${PROPS[m.prop.type].name.toLowerCase()} &nbsp; <kbd>G</kbd> drop`;
+      if (m.slot === 'prop' && m.prop) prompt = `<kbd>${this.touch ? 'FIRE' : 'LMB'}</kbd> hold and release to throw <b>${PROPS[m.prop.type].name}</b> &nbsp; <kbd>${this.touch ? 'USE' : 'G'}</kbd> drop`;
       else {
         const target = this.interactTarget();
         if (target?.kind === 'gun') prompt = `<kbd>${this.touch ? 'USE' : 'E'}</kbd> pick up <b>${WEAPONS[target.o.type].name}</b>`;

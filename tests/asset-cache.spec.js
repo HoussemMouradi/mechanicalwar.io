@@ -220,3 +220,44 @@ test('reload animation, cancellation and recoil recovery stay consistent on ever
   expect(state[1]).toBeGreaterThan(0);
   expect(state[1]).toBeCloseTo(state[2], 8);
 });
+
+test('RPG reload keeps the cuffs attached and tracks the replacement all the way to the seated pose', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.mw?.menu);
+  const result = await page.evaluate(async () => {
+    const { Vector3 } = await import('three');
+    const { buildViewmodel } = await import('/src/weapons.js');
+    const { fitSleeves } = await import('/src/gloves.js');
+    const { exchange, reloadPose } = await import('/src/motion.js');
+    const vm = buildViewmodel('rpg', 0x182940);
+    const { parts } = vm.userData.weapon.userData;
+    let gap = 0, drift = 0;
+    for (let frame = 0; frame <= 100; frame++) {
+      const t = frame / 100, tilt = reloadPose(t);
+      vm.position.copy(vm.userData.base).add(new Vector3(0.018, 0.095, 0.021).multiplyScalar(tilt));
+      vm.rotation.set(tilt * 0.17, tilt * 0.22, -tilt * 0.77);
+      exchange(parts, 'rpg', t, false);
+      fitSleeves(vm);
+      vm.updateMatrixWorld(true);
+      for (const { arm, hand, elbow } of vm.userData.arms) {
+        const wrist = hand.localToWorld(hand.userData.wrist.clone());
+        const start = arm.localToWorld(new Vector3());
+        const end = arm.localToWorld(new Vector3(0, 0, 320));
+        gap = Math.max(gap, start.distanceTo(wrist), end.distanceTo(elbow));
+        if (end.y >= end.z * 0.56) throw Error('Exposed sleeve end on frame ' + frame);
+      }
+      if (frame >= 46 && frame <= 76) {
+        const contact = new Vector3(-0.024, 0.037, -0.613).applyEuler(parts.spare.rotation).add(parts.spare.position);
+        if (!parts.spare.visible) throw Error('Missing replacement');
+        drift = Math.max(drift, contact.distanceTo(parts.leftHand.position));
+      }
+    }
+    exchange(parts, 'rpg', 0, false);
+    return { gap, drift, count: vm.userData.arms.length, reset: !parts.spare.visible &&
+      parts.leftHand.position.equals(parts.leftHand.userData.base) };
+  });
+  expect(result.count).toBe(2);
+  expect(result.gap).toBeLessThan(1e-6);
+  expect(result.drift).toBeLessThan(1e-6);
+  expect(result.reset).toBe(true);
+});

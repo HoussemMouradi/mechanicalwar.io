@@ -40,10 +40,34 @@ export function makeExchange(weapon) {
 export const reloadPose = p => smoothstep(p, 0, 0.21) * (1 - smoothstep(p, 0.8, 1));
 export const latchPose = p => Math.sin(Math.PI * smoothstep(p, 0.705, 0.786));
 
+// Follow a point on the moving model through its full transform. The empty
+// hand dips out of frame first, then comes back with the replacement.
+function launcherPose(parts, p, loaded) {
+  const { rocket, spare, leftHand: hand } = parts;
+  const travel = 1 - smoothstep(p, 0.46, 0.76);
+  const reach = smoothstep(p, 0.09, 0.32) * (1 - smoothstep(p, 0.76, 0.97));
+  const dip = 1 - smoothstep(p, 0.09, 0.46);
+  const roll = Math.sin(travel * Math.PI);
+  rocket.visible = loaded && p < 0.46;
+  spare.visible = p >= 0.46;
+  spare.rotation.set(-0.19 * roll, -0.3 * roll, -0.14 * roll);
+  spare.position.set(-0.33 * travel, -(hand ? 0.85 : 0.49) * travel, 0.33 * travel - 0.1 * roll);
+  const target = new THREE.Vector3(-0.024, 0.037, -0.613)
+    .applyEuler(spare.rotation).add(spare.position);
+  if (p < 0.46) target.set(-0.32, hand ? -0.81 : -0.45, -0.19 + dip * 0.1);
+  if (hand) {
+    hand.position.copy(hand.userData.base).lerp(target, reach);
+    hand.position.x -= 0.09 * Math.sin(Math.PI * reach);
+    hand.rotation.set(reach * (0.32 + spare.rotation.x), reach * (spare.rotation.y - 0.16), reach * 0.32);
+  }
+  return { target, reach };
+}
+
 // Returns an attachment point in item space for the remote arm solver.
 export function exchange(parts, type, p, loaded) {
   const old = parts.mag || parts.rocket;
   if (!old || !parts.spare) return null;
+  if (parts.rocket) return launcherPose(parts, p, loaded);
   const base = old.userData.rest, spare = parts.spare;
   const out = smoothstep(p, 0.212, 0.435);
   const incoming = 1 - smoothstep(p, 0.465, 0.742);
@@ -58,13 +82,12 @@ export function exchange(parts, type, p, loaded) {
   const x = -amount * (p < 0.45 ? 0.15 : 0.245);
   const z = amount * 0.045 - swing * 0.042;
   const y = -travel + latchPose(p) * 0.006;
-  old.visible = p < 0.44 && (!parts.rocket || loaded);
+  old.visible = p < 0.44;
   spare.visible = p >= 0.46;
   const active = p < 0.45 ? old : spare;
   active.position.set(base.x + x, base.y + y, base.z + z);
   active.rotation.set(-swing * 0.32, -swing * 0.34, -amount * 0.21);
   const target = new THREE.Vector3(base.x + x, base.y + y + baseY, base.z + z + baseZ);
-  if (parts.rocket) target.set(x, y + 0.025, z - 0.51);
   if (parts.leftHand) {
     const hand = parts.leftHand;
     hand.position.copy(hand.userData.base).lerp(target, reach);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { charById, TEAMS, PROPS } from './config.js';
 import { buildWeapon, GRIPS } from './weapons.js';
-import { buildPropMesh } from './props.js';
+import { buildPropMesh, carryPoints } from './props.js';
 import { beveledBoxGeo } from './geometry.js';
 import { makeExchange } from './motion.js';
 import { buildHead } from './heads.js';
@@ -697,12 +697,12 @@ export class CharacterRig {
     this.hold.clear();
     const half = PROPS[type]?.half || [0.15, 0.15, 0.15];
     const p = buildPropMesh(type, variant);
-    this.hold.position.set(0, 0.34, -0.2 - half[2]);
+    const { right, left } = carryPoints(type);
+    this.hold.position.set(left ? 0 : 0.175, 0.352 - right[1], -0.28 - Math.max(half[2], right[2]));
     this.hold.rotation.set(0, 0, 0);
     this.hold.add(p);
     this.muzzle = null;
-    const hx = Math.min(half[0], 0.26) + 0.03;
-    this.poseArms([hx, 0, 0], [-hx, 0, 0]);
+    this.poseArms(right, left);
   }
 
   // state: { speed, crouch, pitch, alive, onGround }

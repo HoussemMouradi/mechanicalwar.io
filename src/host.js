@@ -58,7 +58,8 @@ export class Host {
   }
 
   gunList() { return [...this.guns.values()].map(g => [g.id, g.type, r2(g.x), r2(g.y), r2(g.z), g.heldBy, g.ammo, g.res]); }
-  propList() { return [...this.props.values()].map(p => [p.id, p.type, p.variant, r2(p.x), r2(p.y), r2(p.z), r2(p.ry), p.state, p.heldBy]); }
+  propList() { return [...this.props.values()].map(p => [p.id, p.type, p.variant, p.x, p.y, p.z, p.ry, p.state, p.heldBy,
+    ...(p.state === 'fly' ? [p.vx, p.vy, p.vz, p.spin, p.rx, p.rz] : [])]); }
   supplyList() { return [...this.supplies.values()].map(s => ({ id: s.id, kind: s.kind, p: [s.x, s.y, s.z] })); }
   grenadeList() { return [...this.grenades.values()].map(g => ({ id: g.id, kind: g.kind, p: [r2(g.x), r2(g.y), r2(g.z)], v: [r2(g.vx), r2(g.vy), r2(g.vz)], remaining: r2(g.remaining), smoking: !!g.smoking, radius: GRENADE[g.kind].radius })); }
   vitals(p) {
@@ -489,15 +490,33 @@ export class Host {
     const prop = this.props.get(p.propId);
     p.propId = null;
     if (!prop) return;
-    this.launch(prop, p.id, [p.x, p.y + 1.1, p.z], [0, 0, 0], 0, false);
+    const origin = this.throwOrigin(p, prop, [p.x, p.y + 1.1, p.z]);
+    this.launch(prop, p.id, origin, [0, 0, 0], 0, false);
+  }
+
+  // Releasing a support wakes only the items resting on it, recursively
+  // including stacked furniture. Every client gets the same fall and spin.
+  releaseStack(prop, by) {
+    const { solid, half } = PROPS[prop.type];
+    if (!solid) return;
+    const top = prop.y - half[1] + solid;
+    for (const item of this.props.values()) {
+      if (item === prop || item.state !== 'rest') continue;
+      const h = PROPS[item.type].half;
+      if (Math.abs(item.y - h[1] - top) > 0.014 ||
+          Math.abs(item.x - prop.x) > half[0] + h[0] || Math.abs(item.z - prop.z) > half[2] + h[2]) continue;
+      this.launch(item, by, [item.x, item.y, item.z], [0, 0, 0], 0, false);
+    }
   }
 
   launch(prop, by, pos, vel, spin, harmful) {
+    const supported = prop.state === 'rest';
     Object.assign(prop, {
       state: 'fly', heldBy: null, thrownBy: harmful ? by : null, thrownAt: now(), hitDone: !harmful,
       x: pos[0], y: pos[1], z: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], spin,
     });
-    this.emit({ type: 'thrown', id: prop.id, by, p: pos.map(r2), v: vel.map(r2), spin: r2(spin), harmful });
+    this.emit({ type: 'thrown', id: prop.id, by, p: pos, v: vel, spin, harmful });
+    if (supported) this.releaseStack(prop, by);
   }
 
   onPickup(p, m) {
@@ -518,23 +537,57 @@ export class Host {
 
   onGrab(p, m) {
     const prop = this.props.get(m.id);
-    if (!p.alive || !prop || prop.state === 'held' || p.propId) return;
+    if (!p.alive || this.phase !== 'live' || !prop || prop.state !== 'rest' || p.propId) return;
     if (Math.hypot(p.x - prop.x, p.z - prop.z) > PICK_RANGE || Math.abs(p.y + 1 - prop.y) > 2.4) return;
+    const eye = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    const target = [prop.x, prop.y + (prop.type === 'desk' ? 0.374 : 0), prop.z];
+    if (!clearSegment(eye, target, this.world.colliders.filter(b => b.propId !== prop.id))) return;
     prop.state = 'held'; prop.heldBy = p.id; p.propId = prop.id;
     this.emit({ type: 'propHeld', id: prop.id, by: p.id });
+    this.releaseStack(prop, p.id);
+  }
+
+  // A wide item may already intersect a divider at the camera's release
+  // point. Move it back toward its owner before the first physics step.
+  throwOrigin(p, prop, requested) {
+    const eye = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    const { colliders, bounds } = this.world;
+    const [x, hy, z] = PROPS[prop.type].half;
+    const c = Math.abs(Math.cos(prop.ry)), s = Math.abs(Math.sin(prop.ry));
+    const hx = x * c + z * s, hz = z * c + x * s;
+    const fits = ([px, py, pz]) => px - hx >= bounds.minX && px + hx <= bounds.maxX &&
+      pz - hz >= bounds.minZ && pz + hz <= bounds.maxZ && py >= hy &&
+      !colliders.some(b => !b.noProps && Math.abs(px - b.x) < b.hx + hx &&
+        Math.abs(py - b.y) < b.hy + hy && Math.abs(pz - b.z) < b.hz + hz);
+    const delta = requested.map((v, i) => v - eye[i]);
+    if (Math.hypot(...delta) < 1.8) {
+      for (let n = 8; n > 0; n--) {
+        const pos = eye.map((v, i) => v + delta[i] * n / 8);
+        if (fits(pos) && clearSegment(eye, pos, colliders)) return pos;
+      }
+    }
+    if (fits(eye)) return eye;
+    // Near a wall or corner, the camera itself can be too close for a desk.
+    for (const shift of [0.26, 0.53, 0.8]) for (const dx of [0, -shift, shift]) for (const dz of [0, -shift, shift]) {
+      const pos = [p.x + dx, eye[1], p.z + dz];
+      if (fits(pos) && clearSegment(eye, pos, colliders)) return pos;
+    }
+    return eye;
   }
 
   onThrow(p, m) {
     const prop = this.props.get(m.id);
     if (!p.alive || this.phase !== 'live' || !prop || prop.heldBy !== p.id) return;
-    const pos = (m.p || []).map(Number), vel = (m.v || []).map(Number);
+    if (!Array.isArray(m.p) || !Array.isArray(m.v)) return;
+    const pos = m.p.map(Number), vel = m.v.map(Number);
     if (pos.length !== 3 || vel.length !== 3 || ![...pos, ...vel].every(Number.isFinite)) return;
     const speed = Math.hypot(...vel);
     if (speed > 30) vel.forEach((v, i) => { vel[i] = v / speed * 30; });
-    if (Math.hypot(pos[0] - p.x, pos[2] - p.z) > 2) { pos[0] = p.x; pos[1] = p.y + 1.4; pos[2] = p.z; }
+    const origin = this.throwOrigin(p, prop, pos);
     p.propId = null;
     this.cancelUse(p);
-    this.launch(prop, p.id, pos, vel, Number(m.spin) || 0, speed > 4);
+    const spin = Number.isFinite(m.spin) ? Math.min(40, Math.max(-40, m.spin)) : 0;
+    this.launch(prop, p.id, origin, vel, spin, speed > 4);
   }
 
   removePlayer(id) {
@@ -556,8 +609,8 @@ export class Host {
       for (let i = 0; i < steps && !rested; i++) rested = stepProp(p, h, this.world.colliders, this.world.bounds);
       if (rested || now() - p.thrownAt > 8000) {
         p.state = 'rest';
-        p.vx = p.vy = p.vz = 0;
-        this.emit({ type: 'propRest', id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), ry: r2(p.ry) });
+        p.vx = p.vy = p.vz = p.spin = p.rx = p.rz = 0;
+        this.emit({ type: 'propRest', id: p.id, x: p.x, y: p.y, z: p.z, ry: p.ry });
       }
     }
   }

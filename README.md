@@ -74,7 +74,23 @@ Touch devices get a floating move stick, drag-to-look and FIRE / JUMP / DUCK / R
 
 Knife (backstabs kill), Glock-18, MP5, UMP-45, Nova, AK-47, M4A4, SCAR-L, AWP, RPG-7 and 206 Plus, each with its own damage, head multiplier, spray recoil, spread, reload, move speed and procedural sound. Floor weapons are spread through the office (AWP in the CEO office, M4 in the server room, RPG at reception...).
 
-Keyboards, mugs, staplers, phones, laptops, monitors, extinguishers, plants, bins, office chairs and printers can all be picked up and thrown; heavier items slow you down and hurt more.
+### Throwing office equipment
+
+![Holding a reflective 206 Plus disc at the workstations](docs/disc.jpg)
+
+Look at a **disc**, **office chair**, **potted plant** or **workstation** and press **E** or tap **USE**. Aim at an exposed part of the desk to grab it. Aim directly at the CD or another small item to pick it up separately. Try the café for an extra CD.
+
+Tap the left mouse button or **FIRE** for a short toss. Hold to build power and release to throw. Press **G** or tap **USE** to put an object down. Discs spin and glide. You move more slowly with heavy furniture.
+
+All 32 open-plan desks move individually. Loose items fall when you lift a desk, and it becomes cover again wherever it lands. Lamps and drawer units move with the desk. Dividers and built-in counters stay fixed.
+
+| Office chair | Floor plant |
+| --- | --- |
+| ![Carrying a chair by the armrests](docs/chair.jpg) | ![Carrying a tall plant](docs/plant.jpg) |
+| **Workstation** | **Mid-throw** |
+| ![Lifting a workstation](docs/desk.jpg) | ![The desk in flight](docs/throw.jpg) |
+
+You can also carry and throw keyboards, mugs, staplers, phones, laptops, monitors, extinguishers, bins and printers.
 
 ## Tactical survival update
 
@@ -97,7 +113,7 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The v6 room keeps older clients out of matches with the revised map and flight protocol. Host migration resets survival items, cars in flight and the 206 Plus to a fresh match state.
+The v7 room synchronizes held furniture, loose desktop objects and disc flights. Everyone joining a match should refresh to the same build. Host migration resets survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 
@@ -108,7 +124,7 @@ The v6 room keeps older clients out of matches with the revised map and flight p
 Skylights cast the truss pattern across the main floor. The side rooms retain
 their lower ceilings. Look for overhead inspection lights in the garage, oak
 baffles in the lounge and planted walls above the workstations. Desks have
-lamps, cable runs, computer cases, mouse pads and filing drawers. Remote players
+articulated lamps, cable runs, computer cases, mouse pads, paperwork and filing drawers. The [café](docs/cafe.jpg) has a timber canopy and pendant lights. The server room has rack indicators and overhead cable trays. Remote players
 wear their scavenged helmets and armor while those items have durability.
 
 ![Workstation furniture and equipment](docs/workstations.jpg)
@@ -125,10 +141,12 @@ sound cues. Other players see the exchange and a brief firing reaction too.
 
 ![First-person exchange animation halfway through a reload](docs/reload.jpg)
 
-First-person hands use separate poses and the selected sleeve colour. Medium
+![The support glove tracks the RPG reload model](docs/launcher.jpg)
+
+The view model adjusts the sleeve between the moving wrist and an off-screen elbow after each animation update. The RPG hand follows the rotating replacement during the reload. The disc, desk plant and floor plant have dedicated glove poses. Medium
 and higher presets render a separate shadow map for the hands and held model.
 The office adds daylight through the blinds, team wayfinding, engineering displays and a garage car built from the same model as the 206 Plus. Repeated furniture uses
-instanced rendering, with independent positions for thrown and carried items.
+instanced rendering and simpler models in the distance. Contact shadows move with the furniture and disappear from the floor when it's picked up.
 
 The lobby uses two local images rendered from these assets. `assets/office.jpg`
 shows the map and `assets/portraits.webp` contains the six neutral portraits in
@@ -174,6 +192,7 @@ No build step: plain ES modules, three.js 0.160 via an import map and PeerJS 1.5
 - `src/host.js` is the host-authoritative match state: validation, damage, pickups, prop physics, scoring and snapshots.
 - `src/net.js` manages the single fixed room: host-or-join, retries, offline fallback and host-loss signalling.
 - `src/world.js` builds the office map (desks, colliders you can stand on, lighting, radar data). It uses `src/textures.js` for procedural canvas textures and materials, and `src/geometry.js` for static batching helpers.
+- `src/studio.js` builds the workstations, disc art, plant textures and room details.
 - `src/atrium.js` builds the skylight and planted walls, and calculates aisle reflections and first-person daylight.
 - `src/motors.js` models the hatchback and showroom branding. All models and surface artwork are generated locally with Three.js and Canvas.
 - `src/motion.js` computes recoil and first- and third-person poses.
@@ -197,7 +216,7 @@ npm test
 npm start
 ```
 
-`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests verify hand poses, reload cancellation and recoil recovery at different frame rates. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
+`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
 four presets, high-DPI resize, scope/FOV projection, smoke/transparency preservation,
 mobile controls, material-map caching, and render budgets. The pull-request workflow
 runs assets/authority, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera

@@ -227,3 +227,17 @@ test('206 Plus cannot pass through thin cover or migrate into an inventory', () 
   expect(host.cars.size).toBe(0);
   expect(host.guns.size).toBe(1);
 });
+
+test('a prop released beside a wall stays on the same side and clears the wall', () => {
+  const { host, a } = fixture();
+  host.world.colliders.push({ x: 0.35, y: 1.5, z: 0, hx: 0.03, hy: 1.5, hz: 4 });
+  for (const [type, half] of [['desk', 0.795], ['disc', 0.067]]) {
+    const prop = { id: type, type, ry: 0, state: 'held', heldBy: a.id };
+    host.props.set(type, prop);
+    a.propId = type;
+    host.handle(a.id, { type: 'throw', id: type, p: [1, 1.35, 0], v: [12, 0, 0], spin: 3 });
+    expect(prop.state).toBe('fly');
+    expect(prop.x + half).toBeLessThan(0.32);
+    expect(prop.y).toBeGreaterThan(0);
+  }
+});
