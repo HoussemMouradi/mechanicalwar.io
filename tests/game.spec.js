@@ -474,3 +474,44 @@ test('failed joins require an explicit retry or solo practice', async ({ page })
   await expect(page.locator('#netBadge')).toHaveText('V7 · HOST · 1/16', { timeout: 15000 });
   await expect(page.locator('#networkIssue')).toBeHidden();
 });
+
+test('late join sees the same breach, missing chair, driver, fire and timed repairs', async ({ context }) => {
+  test.setTimeout(120000);
+  const host = await context.newPage(), guest = await context.newPage();
+  const errors = [collectErrors(host), collectErrors(guest)];
+  await mockPeer(host);
+  await mockPeer(guest);
+  await enterOffice(host);
+  const ids = await host.evaluate(() => {
+    const g = window.mw.game, h = g.host, p = h.players.get(g.me.id);
+    const wall = g.world.colliders.find(b => b.partId != null && b.hy > 1 && Math.abs(b.x) < 25);
+    const chair = [...h.props.values()].find(o => o.type === 'chair');
+    const v = [...h.driving.vehicles.values()].find(v => v.kind === 'dozer');
+    g.me.pos.set(v.x, 0, v.z + 2);
+    h.tick(0);
+    g.request({ type: 'enter', id: v.id });
+    h.demolition.hit(wall, 1000, p, [wall.x, 1, wall.z]);
+    h.demolition.hit({ propId: chair.id }, 1000, p, [chair.x, 1, chair.z]);
+    h.fuel.ignite(47, 0, 10, 3, 90, p);
+    h.tick(0.05);
+    return { part: wall.partId, chair: chair.id, vehicle: v.id, driver: p.id };
+  });
+  await enterOffice(guest, { team: 2, name: 'Guest' });
+  const state = page => page.evaluate(({ part, chair, vehicle }) => {
+    const g = window.mw.game, boxes = g.world.colliders;
+    return [g.district.broken.has(part), boxes.some(b => b.partId === part), g.props.get(chair).mesh.visible,
+      boxes.some(b => b.propId === chair), g.district.vehicles.get(vehicle).driver, g.district.burning.size > 0];
+  }, ids);
+  for (const page of [host, guest]) {
+    await expect.poll(() => state(page)).toEqual([true, false, false, false, ids.driver, true]);
+  }
+  await host.evaluate(() => {
+    const g = window.mw.game;
+    g.request({ type: 'exit' });
+    g.host.demolition.step(120);
+  });
+  for (const page of [host, guest]) {
+    await expect.poll(async () => (await state(page)).slice(0, 5)).toEqual([false, true, true, true, null]);
+  }
+  expect(errors.flat()).toEqual([]);
+});

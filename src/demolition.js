@@ -1,0 +1,138 @@
+import { PROPS, WEAPONS } from './config.js';
+import { clearSegment } from './survival.js';
+
+const REBUILD = 120;
+export const fleetSpots = [{ id: 'garage', kind: 'car', x: -34.5, z: 12, yaw: Math.PI }];
+export const tankSpots = [];
+for (const side of [-1, 1]) {
+  ['loader', 'dozer', 'car'].forEach((kind, i) => fleetSpots.push({
+    id: kind + side, kind, x: side * 47, z: (i - 1) * 18, yaw: side * Math.PI / 2,
+  }));
+  for (const end of [-1, 1]) {
+    for (const [x, z] of [[57, 13], [26, 36]]) tankSpots.push({ id: 'tank' + tankSpots.length, x: side * x, z: end * z });
+  }
+}
+
+export function propBox(p) {
+  const [w, hy, d] = PROPS[p.type].half;
+  const c = Math.abs(Math.cos(p.ry)), s = Math.abs(Math.sin(p.ry));
+  return { propId: p.id, x: p.x, y: p.y, z: p.z, hx: c * w + s * d, hy, hz: s * w + c * d };
+}
+
+function distance([x, y, z], b) {
+  return Math.hypot(Math.max(0, Math.abs(b.x - x) - b.hx), Math.max(0, Math.abs(b.y - y) - b.hy), Math.max(0, Math.abs(b.z - z) - b.hz));
+}
+
+export class Demolition {
+  constructor(host) {
+    this.host = host;
+    this.parts = host.world.parts || [];
+    this.damage = new Map();
+    this.broken = new Map();
+    this.replacements = new Map();
+    this.original = new Map([...host.props].map(([id, prop]) => [id, { ...prop }]));
+    this.elapsed = 0;
+    this.changes = [];
+  }
+
+  hit(box, damage, attacker, origin) {
+    const { partId, propId, vehicleId, tankId } = box;
+    if (vehicleId) return this.host.driving.hit(vehicleId, damage, attacker);
+    if (tankId) return this.host.fuel.hit(tankId, damage, attacker);
+    const part = this.parts[partId], prop = this.host.props.get(propId);
+    if (part && this.broken.has(partId)) return true;
+    if (prop?.state === 'broken') return true;
+    if (!part && (!prop || prop.state === 'held')) return false;
+    const key = partId ?? propId;
+    const total = (this.damage.get(key) || 0) + damage;
+    if (total < (part ? part.hp : prop.type === 'desk' ? 75 : prop.type === 'chair' ? 38 : 15)) {
+      this.damage.set(key, total);
+      return false;
+    }
+    this.damage.delete(key);
+    if (part) this.broken.set(partId, this.elapsed + REBUILD);
+    else {
+      prop.state = 'broken';
+      this.replacements.set(propId, this.elapsed + REBUILD);
+      this.host.releaseStack(prop, attacker?.id);
+    }
+    this.changes.push([key, origin]);
+    return true;
+  }
+
+  // Resolve an impact against the host's live cover, never a client-supplied part or damage value.
+  shoot(p, msg) {
+    const w = WEAPONS[msg.w];
+    if (!w || w.rocket || w.car || (w.slot === 1 && p.primary !== msg.w) || !Array.isArray(msg.e)) return;
+    const time = performance.now();
+    if (time < p.nextImpact) return;
+    p.nextImpact = time + w.rate * 750;
+    const start = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    const { colliders } = this.host.world;
+    const boxes = colliders.filter(b => !b.propId);
+    for (const prop of this.host.props.values()) if (prop.state === 'rest') boxes.push(propBox(prop));
+    for (const end of msg.e.slice(0, w.pellets || 1)) {
+      if (!Array.isArray(end) || end.length !== 3 || !end.every(Number.isFinite)) continue;
+      if (Math.hypot(...end.map((x, i) => x - start[i])) > w.range + 0.65) continue;
+      const box = boxes.find(b => distance(end, b) < 0.025);
+      if (!box || !clearSegment(start, end, colliders.filter(c => c !== box && (!box.propId || c.propId !== box.propId)))) continue;
+      this.hit(box, w.dmg, p, start);
+    }
+  }
+
+  area(origin, radius, power, attacker, fire = false) {
+    const { world, props } = this.host;
+    const falloff = b => Math.max(0, 1 - distance(origin, b) / radius);
+    for (const part of this.parts) {
+      if (this.broken.has(part.id)) continue;
+      const strength = falloff(part);
+      if (!strength || (fire && part.kind !== 'wood')) continue;
+      this.hit({ partId: part.id }, power * strength, attacker, origin);
+    }
+    const vehicles = new Set();
+    for (const c of world.colliders.slice()) {
+      if (!c.vehicleId && (!c.tankId || fire)) continue;
+      const strength = falloff(c);
+      if (!strength || (c.vehicleId && vehicles.has(c.vehicleId))) continue;
+      if (c.vehicleId) vehicles.add(c.vehicleId);
+      this.hit(c, power * strength * 0.55, attacker, origin);
+    }
+    for (const p of props.values()) {
+      if (p.state !== 'rest' && p.state !== 'fly') continue;
+      const box = propBox(p), strength = falloff(box);
+      if (!strength) continue;
+      if (this.hit(box, power * strength ** 2, attacker, origin) || fire || p.state !== 'rest') continue;
+      const dx = p.x - origin[0], dz = p.z - origin[2];
+      const impulse = strength * (PROPS[p.type].heavy ? 9 : 18) / Math.max(0.4, Math.hypot(dx, dz));
+      this.host.launch(p, attacker?.id, [p.x, p.y, p.z], [dx * impulse, 2 + strength * 6, dz * impulse], 4 + strength * 12, false);
+    }
+  }
+
+  occupied(b) {
+    for (const p of this.host.players.values()) {
+      if (p.alive && distance([p.x, p.y + 0.9, p.z], b) < 0.95) return true;
+    }
+    return this.host.world.colliders.some(c => c.vehicleId && Math.abs(c.x - b.x) < c.hx + b.hx &&
+      Math.abs(c.y - b.y) < c.hy + b.hy && Math.abs(c.z - b.z) < c.hz + b.hz);
+  }
+
+  step(dt) {
+    this.elapsed += dt;
+    for (const [id, deadline] of this.broken) {
+      if (deadline > this.elapsed || this.occupied(this.parts[id])) continue;
+      this.broken.delete(id);
+      this.changes.push([id, null]);
+    }
+    for (const [id, deadline] of this.replacements) {
+      const p = this.original.get(id);
+      if (deadline > this.elapsed || !p || this.occupied(propBox(p))) continue;
+      this.replacements.delete(id);
+      this.host.props.set(id, { ...p });
+      this.changes.push([id, null, [p.x, p.y, p.z, p.ry]]);
+    }
+    if (this.changes.length) {
+      this.host.emit({ type: 'demolition', changes: this.changes });
+      this.changes = [];
+    }
+  }
+}

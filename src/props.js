@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { glovedHand, attachSleeves } from './gloves.js';
-import { HALL } from './atrium.js';
 import { PROPS } from './config.js';
 import { workstation, compactDisc, leafFinish } from './studio.js';
 import { materials } from './textures.js';
 import { StaticBatch, beveledBoxGeo, distantPickup } from './geometry.js';
 
 export const GRAVITY = 20;
-export const CEILING = HALL.top;
 
 const matCache = new Map();
 function pm(key, params) {
@@ -616,6 +614,7 @@ export function stepProp(p, dt, colliders, bounds) {
     p.x = b.x + Math.sign(p.x - b.x || 1) * (b.hx + hx + 0.001);
     p.vx *= -0.35; p.vz *= 0.8;
     p.bounced = true;
+    p.contact = b;
   }
   p.z += p.vz * dt;
   for (const b of colliders) {
@@ -623,6 +622,7 @@ export function stepProp(p, dt, colliders, bounds) {
     p.z = b.z + Math.sign(p.z - b.z || 1) * (b.hz + hz + 0.001);
     p.vz *= -0.35; p.vx *= 0.8;
     p.bounced = true;
+    p.contact = b;
   }
   p.y += p.vy * dt;
   for (const b of colliders) {
@@ -636,7 +636,6 @@ export function stepProp(p, dt, colliders, bounds) {
     p.vy = Math.abs(p.vy) > 2.5 ? -p.vy * 0.28 : 0;
     grounded = true;
   }
-  if (p.y + hy > CEILING) { p.y = CEILING - hy; p.vy = -Math.abs(p.vy) * 0.3; }
   p.x = Math.max(bounds.minX + hx, Math.min(bounds.maxX - hx, p.x));
   p.z = Math.max(bounds.minZ + hz, Math.min(bounds.maxZ - hz, p.z));
 

@@ -1,3 +1,5 @@
+import { District } from './district.js';
+import { propBox } from './demolition.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -6,12 +8,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAM_LIMIT, TEAMS, WEAPONS, PROPS, QUALITY, charById,
 } from './config.js';
-import { recoilImpulse, recoilFrame, exchange, reloadPose, latchPose, remotePose } from './motion.js';
+import { recoilImpulse, recoilFrame, exchange, reloadPose, latchPose, remotePose, actionPose } from './motion.js';
 import { distantPickup, planeGeo } from './geometry.js';
 import { hatchback } from './motors.js';
-import { HALL, sunlight } from './atrium.js';
+import { sunlight } from './atrium.js';
 import { fitSleeves } from './gloves.js';
-import { buildWorld, WALL_H } from './world.js';
+import { buildWorld } from './world.js';
 import { CharacterRig } from './characters.js';
 import { buildWeapon, buildViewmodel } from './weapons.js';
 import { buildPropMesh, carryView, PropInstances, stepProp } from './props.js';
@@ -86,6 +88,7 @@ export class Game {
     if (this.aoPass) this.aoPass.sun = this.world.lights.sun;
     this.hud = new Hud(this.world);
     this.fx = new Effects(this.scene);
+    this.district = new District(this);
     this.smokeEffects = new SmokeEffects(this.scene);
     audio.setVolume(this.settings.volume);
     this.bindInput();
@@ -292,7 +295,7 @@ export class Game {
     }
     this.propInstances.reset();
     this.props.clear();
-    this.world.syncFurniture(this.props);
+    this.district.reset();
     this.me.prop = null;
     if (this.me.slot === 'prop') this.equip('secondary', true);
     this.clearSupplies();
@@ -313,6 +316,7 @@ export class Game {
   localState() {
     const m = this.me, p = m.inv.primary;
     return {
+      controls: m.vehicle ? this.district.controls() : undefined,
       x: m.pos.x, y: m.pos.y, z: m.pos.z, yaw: m.yaw, pitch: m.pitch, cr: m.crouching ? 1 : 0,
       reload: this.wep.reloadT > 0 ? 1 - this.wep.reloadT / this.wep.reloadDur : 0,
       w: m.slot === 'prop' ? 'prop' : this.curType(), mv: Math.hypot(m.vel.x, m.vel.z), g: m.onGround ? 1 : 0,
@@ -330,6 +334,7 @@ export class Game {
         if (this.paused || e.repeat) { this.keys.add(e.code); return; }
         this.keys.add(e.code);
         audio.ensure();
+        if (this.me.vehicle && e.code !== 'KeyE' && e.code !== 'Space') return;
         switch (e.code) {
           case 'Digit1': this.equip('primary'); break;
           case 'Digit2': this.equip('secondary'); break;
@@ -342,6 +347,7 @@ export class Game {
           case 'KeyH': this.useSupply(); break;
           case 'KeyB': this.useSupply('energy'); break;
           case 'KeyF': this.throwGrenade('frag'); break;
+          case 'KeyM': this.throwGrenade('molotov'); break;
           case 'KeyX': this.throwGrenade('smoke'); break;
           case 'Space': e.preventDefault(); break;
         }
@@ -354,14 +360,14 @@ export class Game {
         if (document.pointerLockElement !== canvas) return;
         audio.ensure();
         if (e.button === 0) { this.mouse.left = true; this.wep.fired = false; }
-        if (e.button === 2) { this.mouse.right = true; this.toggleScope(); }
+        if (e.button === 2 && !this.me.vehicle) { this.mouse.right = true; this.toggleScope(); }
       },
       mouseup: e => {
         if (e.button === 0) this.releaseFire();
         if (e.button === 2) this.mouse.right = false;
       },
       mousemove: e => {
-        if (document.pointerLockElement !== canvas || !this.me.alive) return;
+        if (document.pointerLockElement !== canvas || !this.me.alive || this.me.vehicle) return;
         const k = 0.0022 * this.settings.sensitivity * (this.wep.scoped ? 0.32 : 1);
         this.me.yaw -= e.movementX * k;
         this.me.pitch = Math.max(-1.52, Math.min(1.52, this.me.pitch - e.movementY * k));
@@ -369,7 +375,7 @@ export class Game {
       },
       wheel: e => {
         if (document.pointerLockElement !== canvas) return;
-        this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
+        if (!this.me.vehicle) this.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       },
       contextmenu: e => e.preventDefault(),
       pointerlockchange: () => {
@@ -399,6 +405,7 @@ export class Game {
   }
 
   touchAction(act, on) {
+    if (this.me.vehicle && !['pause', 'use', 'jump', 'fire'].includes(act)) return;
     if (this.paused && act !== 'pause') return;
     audio.ensure();
     const K = this.keys;
@@ -418,6 +425,7 @@ export class Game {
     else if (act === 'heal') this.useSupply();
     else if (act === 'boost') this.useSupply('energy');
     else if (act === 'frag') this.throwGrenade('frag');
+    else if (act === 'molotov') this.throwGrenade(act);
     else if (act === 'smoke') this.throwGrenade('smoke');
     else if (act === 'pause') this.setPaused(true);
   }
@@ -588,13 +596,15 @@ export class Game {
     for (const g of this.guns.values()) if (!g.heldBy) consider('gun', g, g.y);
     for (const p of this.props.values()) if (p.state === 'rest' && !this.me.prop) consider('prop', p, p.y);
     for (const s of this.supplies.values()) consider('supply', s, s.y + 0.15);
-    return best;
+    return best || (!this.me.prop && this.district.target());
   }
 
   interact() {
     if (!this.me.alive) return;
+    if (this.me.vehicle) return this.request({ type: 'exit' });
     const t = this.interactTarget();
     if (!t) return;
+    if (t.kind === 'vehicle') return this.request({ type: 'enter', id: t.o.id });
     if (t.kind === 'gun') {
       const cur = this.me.inv.primary;
       this.request({ type: 'pickup', id: t.o.id, ammo: cur?.ammo || 0, res: cur?.res || 0 });
@@ -625,9 +635,9 @@ export class Game {
 
   throwGrenade(kind) {
     const m = this.me;
-    if (!m.alive || !this.ready || this.paused || !['frag', 'smoke'].includes(kind)) return;
+    if (!m.alive || !this.ready || this.paused || !['frag', 'smoke', 'molotov'].includes(kind)) return;
     if (m.prop) { this.hud.toast('Drop the held prop before throwing a grenade.'); return; }
-    if (!m.bag[kind]) { this.hud.toast(`No ${kind === 'frag' ? 'frag' : 'smoke'} grenades. Pick one up with E.`); return; }
+    if (!m.bag[kind]) { this.hud.toast(`No ${SUPPLIES[kind].name} left. Pick one up with E.`); return; }
     this.unscope();
     this.wep.reloadT = 0;
     this.wep.drawT = 0.45;
@@ -669,12 +679,16 @@ export class Game {
   castWorld(o, d, maxD) {
     let best = maxD, normal = null;
     for (const c of this.world.colliders) {
-      if (c.glass) continue;
+      if (c.propId) continue;
       const hit = rayBox(o, d, c, best);
       if (hit && hit.t < best) { best = hit.t; normal = hit.n; }
     }
     if (d.y < -1e-6) { const t = -o.y / d.y; if (t < best) { best = t; normal = new THREE.Vector3(0, 1, 0); } }
-    if (d.y > 1e-6) { const t = (HALL.top - o.y) / d.y; if (t < best) { best = t; normal = new THREE.Vector3(0, -1, 0); } }
+    for (const p of this.props.values()) {
+      if (p.state !== 'rest') continue;
+      const hit = rayBox(o, d, propBox(p), best);
+      if (hit && hit.t < best) { best = hit.t; normal = hit.n; }
+    }
     return { dist: best, normal };
   }
 
@@ -743,7 +757,7 @@ export class Game {
           end = origin.clone().addScaledVector(dir, wall.dist);
           if (wall.normal) { this.fx.impact(end, wall.normal, 'wall'); if (i === 0) audio.bulletImpact(end); }
         }
-        if (i < 3) ends.push(end.toArray().map(r2));
+        ends.push(end.toArray().map(r2));
         const muzzle = this.muzzleWorld(origin, base, right, up);
         if (i < 3) this.fx.tracer(muzzle, end);
       }
@@ -782,11 +796,19 @@ export class Game {
   slash(w) {
     this.wep.cd = w.rate;
     this.wep.slashT = 1;
+    this.wep.slashSide = -(this.wep.slashSide || 1);
     this.wep.fired = true;
     audio.knife(null);
     const o = this.camera.position.clone(), d = this.forward();
     const wall = this.castWorld(o, d, w.range);
     const t = this.castPlayers(o, d, wall.dist);
+    const end = o.clone().addScaledVector(d, t ? t.t : wall.dist);
+    this.request({ type: 'fire', w: 'knife', o: o.toArray(), e: [end.toArray()] });
+    if (t || wall.normal) {
+      this.shake = Math.max(this.shake, 0.026);
+      this.kick.vz += 0.32;
+      audio.impact(end, true);
+    }
     if (t) {
       const behind = Math.cos(t.p.ryaw - this.me.yaw) > 0.6;
       const dmg = behind ? MAX_HP * 1.2 : w.dmg * (t.head ? w.headMult : 1);
@@ -1008,7 +1030,7 @@ export class Game {
   syncGrenades(list = []) {
     const seen = new Set();
     for (const s of list) {
-      if (!['frag', 'smoke'].includes(s.kind) || !Array.isArray(s.p)) continue;
+      if (!['frag', 'smoke', 'molotov'].includes(s.kind) || !Array.isArray(s.p)) continue;
       seen.add(s.id);
       if (s.smoking) {
         const old = this.grenades.get(s.id);
@@ -1075,14 +1097,14 @@ export class Game {
         this.props.set(id, p);
       }
       Object.assign(p, { x, y, z, ry, state, heldBy, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0 });
-      p.mesh.visible = state !== 'held';
+      p.mesh.visible = state !== 'held' && state !== 'broken';
       if (state === 'fly') Object.assign(p, { vx, vy, vz, spin, rx, rz, settled: false });
       if (state === 'held' && this.remotes.has(heldBy)) this.remotes.get(heldBy).propId = id;
       this.placeProp(p);
       if (state === 'held' && heldBy === this.me.id) this.takeProp(p);
     }
     for (const id of this.props.keys()) if (!seen.has(id)) this.props.delete(id);
-    this.world.syncFurniture(this.props);
+    this.district.syncColliders();
     this.propInstances.rebuild(this.props);
   }
 
@@ -1100,6 +1122,16 @@ export class Game {
   apply(msg) {
     const m = this.me;
     switch (msg.type) {
+      case 'district': this.district.sync(msg.district); break;
+      case 'demolition': this.district.demolish(msg.changes); break;
+      case 'dismount':
+        if (msg.id === m.id) {
+          m.vehicle = null;
+          m.pos.fromArray(msg.p); m.vel.set(0, 0, 0);
+          m.yaw = msg.yaw; m.pitch = 0;
+          this.mouse.left = false;
+        }
+        break;
       case 'welcome': {
         clearTimeout(this.welcomeTimer);
         for (const r of [...this.remotes.keys()]) this.removeRemote(r);
@@ -1107,6 +1139,7 @@ export class Game {
         this.syncGuns(msg.guns);
         this.syncCars(msg.cars || []);
         this.syncProps(msg.props);
+        this.district.reset(msg);
         this.score = msg.score;
         const y = msg.you;
         m.pos.set(y.x, y.y || 0, y.z);
@@ -1175,6 +1208,12 @@ export class Game {
         if (car) this.scene.remove(car.mesh);
         this.cars.delete(msg.id);
         const pos = v3().fromArray(msg.p);
+        if (!msg.id) {
+          audio.impact(pos, true);
+          this.fx.impact(pos, new THREE.Vector3(0, 1, 0), 'wall');
+          this.shake = Math.max(this.shake, 0.09 - pos.distanceTo(this.camera.position) * 0.006);
+          break;
+        }
         this.fx.explosion(pos, true);
         audio.explosion(pos);
         this.shake = Math.max(this.shake, 0.13 - pos.distanceTo(this.camera.position) * 0.006);
@@ -1185,6 +1224,7 @@ export class Game {
         if (!r) break;
         r.lastFired = now();
         const origin = new THREE.Vector3(...msg.o);
+        if (msg.w === 'knife') { audio.knife(origin); break; }
         audio.shot(msg.w, origin);
         const muzzle = r.rig.muzzle ? r.rig.muzzle.getWorldPosition(v3()) : origin;
         if (WEAPONS[msg.w]?.melee) break;
@@ -1194,7 +1234,7 @@ export class Game {
           const dir = new THREE.Vector3(...msg.e[0]).sub(origin).normalize();
           this.spawnRocket(muzzle, dir, msg.by);
         } else {
-          for (const e of msg.e || []) {
+          for (const e of (msg.e || []).slice(0, 3)) {
             const end = new THREE.Vector3(...e);
             this.fx.tracer(muzzle, end);
             const n = end.clone().sub(origin).normalize().negate();
@@ -1228,6 +1268,7 @@ export class Game {
         const nameOf = id => (id === m.id ? m : this.remotes.get(id));
         for (const [id, [k, d]] of Object.entries(msg.kd)) { const p = nameOf(id); if (p) { p.kills = k; p.deaths = d; } }
         const victim = nameOf(msg.v), killer = nameOf(msg.k);
+        if (victim && msg.blast) this.district.breakup(victim, msg.blast);
         if (victim) this.hud.killfeed(msg.k === msg.v ? null : killer, victim, msg.w, msg.head, msg.k === m.id || msg.v === m.id);
         if (msg.v === m.id) this.die(killer, msg.w, msg.head);
         else {
@@ -1255,6 +1296,7 @@ export class Game {
         const g = this.grenades.get(msg.id);
         if (g) { disposeSupply(g.mesh); this.grenades.delete(msg.id); }
         const pos = new THREE.Vector3(...msg.p);
+        if (msg.kind === 'molotov') { audio.fracture(pos, 'glass'); break; }
         if (msg.kind === 'smoke') this.smokeEffects.add(msg.id, msg.p, msg.radius, msg.duration);
         else {
           this.fx.explosion(pos); audio.explosion(pos);
@@ -1276,7 +1318,7 @@ export class Game {
         if (!p) break;
         p.state = 'held'; p.heldBy = msg.by; p.mesh.visible = false;
         this.propInstances.syncContacts(this.props);
-        if (PROPS[p.type].solid) this.world.syncFurniture(this.props);
+        if (PROPS[p.type].solid) this.district.syncColliders();
         if (msg.by === m.id) this.takeProp(p);
         else { const r = this.remotes.get(msg.by); if (r) r.propId = p.id; }
         break;
@@ -1292,7 +1334,7 @@ export class Game {
         });
         p.mesh.visible = true;
         this.propInstances.syncContacts(this.props);
-        if (PROPS[p.type].solid) this.world.syncFurniture(this.props);
+        if (PROPS[p.type].solid) this.district.syncColliders();
         this.placeProp(p);
         if (msg.harmful && msg.by !== m.id) audio.whoosh(new THREE.Vector3(...msg.p));
         break;
@@ -1303,7 +1345,7 @@ export class Game {
         Object.assign(p, { state: 'rest', x: msg.x, y: msg.y, z: msg.z, ry: msg.ry, rx: 0, rz: 0, vx: 0, vy: 0, vz: 0, mine: false });
         this.propInstances.syncContacts(this.props);
         if (PROPS[p.type].solid) {
-          this.world.syncFurniture(this.props);
+          this.district.syncColliders();
           const box = this.overlaps(m.pos.x, m.pos.y, m.pos.z, m.crouching ? CROUCH_H : STAND_H);
           if (box?.propId === p.id) m.pos.y = box.y + box.hy;
         }
@@ -1347,6 +1389,7 @@ export class Game {
           this.syncCars([]);
           if (msg.guns) this.syncGuns(msg.guns);
           if (msg.props) this.syncProps(msg.props);
+          this.district.reset(msg);
           this.syncSupplies(msg.supplies || []);
           this.syncGrenades(msg.grenades || []);
           this.hud.banner('<b>NEW MATCH</b><small>Back to work.</small>', 2500);
@@ -1502,8 +1545,6 @@ export class Game {
       m.vel.y = 0;
     }
     if (m.pos.y <= 0) { m.pos.y = 0; m.vel.y = 0; m.onGround = true; }
-    const ceiling = Math.abs(m.pos.x) < HALL.x && Math.abs(m.pos.z) < HALL.z ? HALL.top : WALL_H;
-    if (m.pos.y + h > ceiling) { m.pos.y = ceiling - h; m.vel.y = Math.min(0, m.vel.y); }
     const b = this.world.bounds;
     m.pos.x = Math.max(b.minX + 0.5, Math.min(b.maxX - 0.5, m.pos.x));
     m.pos.z = Math.max(b.minZ + 0.5, Math.min(b.maxZ - 0.5, m.pos.z));
@@ -1517,7 +1558,7 @@ export class Game {
   }
 
   surfaceAt(x, z) {
-    if (x < -28 || (x > 6 && x < 24 && z > 15) || (x > -24 && x < -6 && z > 15)) return 'hard';
+    if (Math.abs(x) > 40 || Math.abs(z) > 28 || x < -28 || (x > 6 && x < 24 && z > 15) || (x > -24 && x < -6 && z > 15)) return 'hard';
     return 'carpet';
   }
 
@@ -1542,7 +1583,7 @@ export class Game {
     const rec = 1 - Math.exp(-dt * (now() - wp.lastShot > 120 ? 7 : 1.6));
     this.recoil.x -= this.recoil.x * rec;
     this.recoil.y -= this.recoil.y * rec;
-    if (!m.alive || this.paused || !this.ready) return;
+    if (!m.alive || m.vehicle || this.paused || !this.ready) return;
     if (m.using) {
       if (this.mouse.left) { this.request({ type: 'cancelUse' }); m.using = null; }
       else return;
@@ -1578,9 +1619,9 @@ export class Game {
       if (r.reload || fire || r.movingHands) remotePose(r.rig, r.reload || 0, fire);
       r.movingHands = !!(r.reload || fire);
       if (!r.alive && !r.deadAt) r.deadAt = now();
-      if (r.alive) r.deadAt = 0;
-      r.rig.root.visible = r.alive || now() - r.deadAt < 6000;
-      if (r.alive && r.onGround && r.mv > 3.3) {
+      if (r.alive) { r.deadAt = 0; r.shattered = false; }
+      r.rig.root.visible = !r.vehicle && !r.shattered && (r.alive || now() - r.deadAt < 6000);
+      if (r.alive && !r.vehicle && r.onGround && r.mv > 3.3) {
         r.stepT += r.mv * dt;
         if (r.stepT > 2.2) { r.stepT = 0; audio.step(new THREE.Vector3(r.rx, r.ry, r.rz), this.surfaceAt(r.rx, r.rz)); }
       }
@@ -1625,7 +1666,8 @@ export class Game {
 
   updateCamera(dt) {
     const m = this.me, cam = this.camera;
-    if (m.alive) {
+    if (m.alive && this.district.ride) this.district.camera(cam, rayBox);
+    else if (m.alive) {
       const eye = EYE_STAND + (EYE_CROUCH - EYE_STAND) * m.crouch;
       this.camY += (m.pos.y + eye - this.camY) * Math.min(1, dt * (m.onGround ? 18 : 60));
       if (Math.abs(m.pos.y + eye - this.camY) > 0.8) this.camY = m.pos.y + eye;
@@ -1650,7 +1692,7 @@ export class Game {
   updateViewmodel(dt) {
     const vm = this.vm;
     if (!vm) return;
-    vm.visible = !this.wep.scoped && this.me.alive;
+    vm.visible = !this.me.vehicle && !this.wep.scoped && this.me.alive;
     const sun = sunlight(this.camera.position);
     this.daylight += (sun - this.daylight) * (1 - Math.exp(-dt * 17));
     this.viewKey.intensity = 1.92 + this.daylight * 4.15;
@@ -1684,7 +1726,6 @@ export class Game {
     let rx = this.kick.rx - draw * 0.9 + reloadTilt * 0.17 + snap * 0.06 - charge * 0.3;
     let ry = this.sway.x * 2 + reloadTilt * 0.22;
     let rz = this.kick.roll - reloadTilt * 0.77 + snap * 0.045 + draw * 0.28;
-    if (wp.slashT > 0) { const s = Math.sin((1 - wp.slashT) * Math.PI); ry += s * 1.1; rz -= s * 0.6; rx += s * 0.3; }
     if (m.prop) {
       const both = vm.userData.arms.length === 2;
       vm.position.z -= charge * (both ? 0.12 : 0.145);
@@ -1716,6 +1757,7 @@ export class Game {
       parts.bolt.rotation.z = -b * 1.1;
       parts.bolt.position.z = parts.bolt.userData.base.z + Math.max(0, b - 0.3) * 0.09;
     }
+    actionPose(vm, this.curType(), wp, p, dt);
     fitSleeves(vm);
   }
 
@@ -1734,10 +1776,16 @@ export class Game {
 
     let prompt = '';
     if (m.alive && this.ready) {
-      if (m.slot === 'prop' && m.prop) prompt = `<kbd>${this.touch ? 'FIRE' : 'LMB'}</kbd> hold and release to throw <b>${PROPS[m.prop.type].name}</b> &nbsp; <kbd>${this.touch ? 'USE' : 'G'}</kbd> drop`;
+      const ride = this.district.ride;
+      if (ride) {
+        const controls = this.touch ? 'Stick · JUMP brake · USE exit' : 'WASD drive · SPACE brake · E exit';
+        const lift = ride.kind === 'car' ? '' : ` · ${this.touch ? 'FIRE' : 'LMB'} lift`;
+        prompt = `<b>${ride.name}</b> · ${Math.round(Math.abs(ride.speed) * 3.6)} km/h · ${Math.ceil(ride.health * 100)}% &nbsp; ${controls}${lift}`;
+      } else if (m.slot === 'prop' && m.prop) prompt = `<kbd>${this.touch ? 'FIRE' : 'LMB'}</kbd> hold and release to throw <b>${PROPS[m.prop.type].name}</b> &nbsp; <kbd>${this.touch ? 'USE' : 'G'}</kbd> drop`;
       else {
         const target = this.interactTarget();
-        if (target?.kind === 'gun') prompt = `<kbd>${this.touch ? 'USE' : 'E'}</kbd> pick up <b>${WEAPONS[target.o.type].name}</b>`;
+        if (target?.kind === 'vehicle') prompt = `<kbd>${this.touch ? 'USE' : 'E'}</kbd> drive <b>${target.o.name}</b>`;
+        else if (target?.kind === 'gun') prompt = `<kbd>${this.touch ? 'USE' : 'E'}</kbd> pick up <b>${WEAPONS[target.o.type].name}</b>`;
         else if (target?.kind === 'supply') prompt = `<kbd>${this.touch ? 'USE' : 'E'}</kbd> pick up <b>${SUPPLIES[target.o.kind].label}</b>`;
         else if (target?.kind === 'prop') prompt = m.prop ? 'Hands full' : `<kbd>${this.touch ? 'USE' : 'E'}</kbd> grab <b>${PROPS[target.o.type].name}</b> to throw it`;
       }
@@ -1765,13 +1813,14 @@ export class Game {
     if (!this.ready) return;
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = now();
-    if (this.ready && this.me.alive && !this.paused) this.movePlayer(dt);
+    if (this.ready && this.me.alive && !this.paused && !this.me.vehicle) this.movePlayer(dt);
     else if (this.ready && this.me.alive) { this.me.vel.x *= 0.8; this.me.vel.z *= 0.8; }
     this.updateWeapon(dt);
     this.updateRemotes(dt, t);
     this.updateProps(dt);
     this.updateRockets(dt);
     this.updateCars(dt);
+    this.district.update(dt);
     this.updateCamera(dt);
     this.updateSupplies(dt, t);
     this.updateViewmodel(dt);
@@ -1815,6 +1864,7 @@ export class Game {
     this.worker?.terminate();
     clearInterval(this.tickTimer);
     this.touch?.dispose();
+    this.district?.reset();
     this.propInstances?.reset();
     this.clearSupplies();
     document.exitPointerLock?.();

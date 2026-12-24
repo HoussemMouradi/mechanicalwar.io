@@ -2,6 +2,12 @@
 
 A Counter-Strike-style multiplayer office shooter that runs directly in the browser and deploys as a static GitHub Pages site. AUTO vs DJB, one office, first team to 30 eliminations.
 
+## Demolition district
+
+The fight now extends through the office gates into a 152 × 112 m industrial yard. Look for gold markers on the radar: a hatchback in the west garage and a bulldozer, loader and car outside each end of the office. Approach on foot with empty hands, then press **E** to enter or exit. Drive with **WASD** or arrows, brake with **Space**, hold **LMB** to lift the tool. On touch use **USE**, the stick, **JUMP** and **FIRE**.
+
+Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and throws loose items farther out. Press **M** to throw a Molotov. Red radar squares mark fuel cylinders: leave room for the secondary blast. Broken structures and furniture return after 120 seconds of match simulation; occupied locations wait until clear. The ground and perimeter remain solid. The host runs damage, vehicle movement, fire and repairs; fragments and character breakup are local visuals.
+
 ## Overdrive
 
 ![Skylit atrium, showroom and 206 Plus in the first-person view](docs/overdrive.jpg)
@@ -89,7 +95,7 @@ the pistol and knife.
 | Mouse | Aim / fire, right-click scopes the AWP |
 | E | Pick up weapons, armor, helmets or supplies; grab an office prop |
 | H / B | Use first aid (or bandage) / energy drink; press again to cancel |
-| F / X | Throw a frag / smoke grenade |
+| F / X / M | Throw a frag / smoke grenade / Molotov |
 | LMB with a prop | Hold to charge, release to throw it at someone |
 | R / G / V | Reload / drop / emote |
 | 1-4, wheel | Primary, pistol, knife, held prop |
@@ -141,7 +147,7 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The v7 room synchronizes held furniture, loose desktop objects and disc flights. Everyone joining a match should refresh to the same build. Host migration resets survival items, cars in flight and the 206 Plus to a fresh match state.
+The v8 room also synchronizes demolition, driving and fires. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 

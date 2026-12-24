@@ -1,8 +1,8 @@
-export const VERSION = 'mw-office-v7';
+export const VERSION = 'mw-office-v8';
 
 // Everyone lands in the same room: there is no room selection any more.
-// v7 synchronizes carried furniture, loose desktop objects and disc flights.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v7';
+// v8 synchronizes demolished cover, drivable vehicles and fire.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v8';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;

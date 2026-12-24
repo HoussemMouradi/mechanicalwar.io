@@ -49,6 +49,11 @@ export class Hud {
     for (const b of this.world.colliders) if (b.propId && b.hx > 0.5) {
       ctx.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
     }
+    for (const b of this.world.colliders) {
+      if (!b.vehicleId && !b.tankId) continue;
+      ctx.fillStyle = b.vehicleId ? '#ffd05d' : '#f55937';
+      ctx.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
+    }
     if (this.world.prizeAvailable) {
       ctx.save();
       ctx.rotate(Math.PI / 4);
@@ -93,12 +98,12 @@ export class Hud {
     $('boostVal').textContent = Math.ceil(boost);
     $('boostBar').style.width = boost + '%';
     $('boostStat').classList.toggle('equipped', boost > 0);
-    for (const item of ['firstaid', 'bandage', 'energy', 'frag', 'smoke']) {
+    for (const item of ['firstaid', 'bandage', 'energy', 'frag', 'smoke', 'molotov']) {
       const count = me.bag?.[item] || 0;
       $(`${item}Count`).textContent = count;
       $(`${item}Count`).closest('.supply-slot').classList.toggle('empty', !count);
     }
-    for (const [action, count] of [['heal', (me.bag?.firstaid || 0) + (me.bag?.bandage || 0)], ['boost', me.bag?.energy], ['frag', me.bag?.frag], ['smoke', me.bag?.smoke]]) {
+    for (const [action, count] of [['heal', (me.bag?.firstaid || 0) + (me.bag?.bandage || 0)], ['boost', me.bag?.energy], ['frag', me.bag?.frag], ['smoke', me.bag?.smoke], ['molotov', me.bag?.molotov]]) {
       const button = document.querySelector(`#touch [data-act="${action}"]`);
       if (button) { button.querySelector('small').textContent = count || 0; button.classList.toggle('empty', !count); }
     }
