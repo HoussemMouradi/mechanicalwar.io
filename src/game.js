@@ -165,7 +165,7 @@ export class Game {
       this.composer.addPass(this.aoPass);
       this.composer.addPass(new OfficeWorldPass(this.scene, this.camera, true));
       // Bloom belongs to bright fixtures/screens, before hands and gun are drawn.
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.18, 0.42, 1.42));
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.27, 0.48, 1.36));
       const vp = new RenderPass(this.viewScene, this.viewCamera);
       vp.clear = false;
       vp.clearDepth = true;
@@ -179,7 +179,7 @@ export class Game {
         vec2 edge = 2.0 * vUv - 1.0;
         rgb = mix(vec3(brightness), rgb, 1.09);
         rgb *= mix(vec3(0.96, 1.01, 1.065), vec3(1.05, 1.018, 0.961), smoothstep(0.08, 0.67, brightness));
-        rgb += 0.22 * rgb * (1.0 - rgb) * (brightness - 0.36);
+        rgb += 0.43 * rgb * (1.0 - rgb) * (brightness - 0.36);
         gl_FragColor.rgb = clamp(rgb * (1.0 - 0.088 * dot(edge, edge)), 0.0, 1.0);
       `);
       this.composer.addPass(output);
@@ -1653,9 +1653,9 @@ export class Game {
     vm.visible = !this.wep.scoped && this.me.alive;
     const sun = sunlight(this.camera.position);
     this.daylight += (sun - this.daylight) * (1 - Math.exp(-dt * 17));
-    this.viewKey.intensity = 1.38 + this.daylight * 3.7;
+    this.viewKey.intensity = 1.92 + this.daylight * 4.15;
     this.viewKey.color.setRGB(1, 0.939 - 0.175 * this.daylight, 0.879 - 0.374 * this.daylight);
-    this.viewRim.intensity = 1.92 + this.daylight * 0.46 + this.viewFlash * 6.5;
+    this.viewRim.intensity = 3.1 + this.daylight * 0.62 + this.viewFlash * 6.5;
     this.viewRim.color.setRGB(0.47 + this.viewFlash * 0.53, 0.705 - this.viewFlash * 0.22, 1 - this.viewFlash * 0.83);
     this.viewFlash *= Math.exp(-dt * 38);
     this.viewRim.position.x = 0.53 * Math.cos(this.me.yaw) - 0.43 * Math.sin(this.me.yaw);

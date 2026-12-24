@@ -18,7 +18,7 @@ export function applyFinish(texture, name) {
   return texture;
 }
 
-// Shared between the first-person sleeves and all six animated outfits.
+// Repeating cloth for straps, trim and webbing.
 const base = document.createElement('canvas');
 base.width = base.height = 768;
 const ctx = base.getContext('2d');
@@ -28,3 +28,18 @@ export const ripstop = applyFinish(new THREE.CanvasTexture(base), 'fatigues');
 ripstop.wrapS = ripstop.wrapT = THREE.RepeatWrapping;
 ripstop.repeat.setScalar(0.5);
 ripstop.anisotropy = 4;
+
+// Top: cloth and webbing. Bottom: pouch and scarf.
+const sheet = document.createElement('canvas');
+sheet.width = sheet.height = 1024;
+const fallback = sheet.getContext('2d');
+fallback.fillStyle = '#bbb';
+fallback.fillRect(0, 0, 1024, 1024);
+export const fieldKit = applyFinish(new THREE.CanvasTexture(sheet), 'field-kit');
+fieldKit.colorSpace = THREE.SRGBColorSpace;
+fieldKit.anisotropy = 4;
+
+export function kitUV(uv, index, tile, u, v) {
+  const x = tile % 2, y = 1 - Math.floor(tile / 2);
+  uv.setXY(index, x * 0.5 + 0.008 + 0.484 * u, y * 0.5 + 0.008 + 0.484 * v);
+}

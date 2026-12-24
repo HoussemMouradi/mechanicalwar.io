@@ -17,7 +17,7 @@ for (const prefix of ['/', '/mechanicalwar.io/']) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
       const url = new URL(request.url());
-      if (url.hostname === '127.0.0.1' && /\/(?:src\/[^/]+\.js|styles\.css)$/.test(url.pathname)) requests.push(url);
+      if (url.hostname === '127.0.0.1' && /\/(?:src\/[^/]+\.js|styles\.css|assets\/field-kit\.webp)$/.test(url.pathname)) requests.push(url);
     });
     if (prefix !== '/') {
       // Simulate the GitHub Pages project prefix with the same shipped files.
@@ -36,6 +36,7 @@ for (const prefix of ['/', '/mechanicalwar.io/']) {
     expect(style, 'the versioned stylesheet was requested').toBeTruthy();
     const release = style.searchParams.get('v');
     expect(release).toBeTruthy();
+    expect(requests.filter(url => url.pathname === prefix + 'assets/field-kit.webp')).toHaveLength(1);
     const modules = requests.filter(url => url.pathname.includes('/src/'));
     expect([...new Set(modules.map(url => path.basename(url.pathname)))].sort()).toEqual(moduleNames);
     for (const url of requests) {
@@ -97,20 +98,30 @@ test('the 3D preview cycles all models independently of team, loadout and match 
     const { CHARACTERS, WEAPONS, DEFAULT_LOADOUT } = await import('/src/config.js');
     const { CharacterRig } = await import('/src/characters.js');
     const { buildViewmodel } = await import('/src/weapons.js');
+    const { fieldKit } = await import('/src/finishes.js');
     const { menu } = window.mw;
     const profile = JSON.stringify(menu.profile), loadout = JSON.stringify(DEFAULT_LOADOUT);
     const types = Object.keys(WEAPONS), start = menu.previewType, visited = new Set();
     const checked = new Set();
     function check(root) {
+      let usesKit = false;
       root.updateMatrixWorld(true);
       root.traverse(object => {
         if (!object.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid transform');
+        if (object.material?.map === fieldKit) {
+          usesKit = true;
+          const { uv } = object.geometry.attributes;
+          if (!uv.array.every(v => v > 0 && v < 1 && Math.abs(v - 0.5) > 0.007)) {
+            throw Error('Outfit texture crossed a tile boundary');
+          }
+        }
         if (!object.isMesh || checked.has(object.geometry)) return;
         checked.add(object.geometry);
         for (const attr of Object.values(object.geometry.attributes)) {
           if (!attr.array.every(Number.isFinite)) throw Error('Invalid mesh attribute');
         }
       });
+      if (!usesKit) throw Error('Missing shared outfit atlas');
     }
     for (const c of CHARACTERS) {
       const a = new CharacterRig(c.id, 1), b = new CharacterRig(c.id, 1);

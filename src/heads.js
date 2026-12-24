@@ -374,6 +374,13 @@ function accessories(template, c, skin) {
       }
     }
   }
+  if (manager || lady || c.id === 'sales') {
+    ribbon([[101, -9, -8], [105, 14, -7], [98, 19, 18], [96, -19, 19], [80, -43, 28]], 3, dark);
+    oval(104, -8, -6, 9, 16, 12, dark, -.1, .23);
+    oval(112, -6, -8, 3, 10, 9, 0x596167, 0, 0, metal);
+    ribbon([[107, -14, -11], [98, -35, -55], [72, -56, -91], [46, -61, -107]], 2.4, dark, metal);
+    oval(45, -61, -108, 11, 6, 7, dark, -.19);
+  }
   if (lenses.length) {
     const glass = new THREE.MeshStandardMaterial({ color: 0xa8cada, roughness: .11, metalness: .22,
       transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide });

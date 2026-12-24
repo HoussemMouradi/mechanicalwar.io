@@ -37,8 +37,8 @@ export function createOfficeEnvironment(renderer) {
   for (const x of [-8, 0, 8]) for (const z of [-6, 0, 6]) {
     box(0xffefd8, 4.5, x, 3.85, z, 3.6, 0.05, 0.48);
   }
-  box(0xffd49b, 2.7, 13.7, 1.1, -3, 0.12, 2.6, 4);
-  box(0xaacded, 1.6, -13.7, 1.4, 0, 0.12, 3, 9);
+  box(0xffcf96, 4.7, 13.7, 1.1, -3, 0.12, 2.6, 4);
+  box(0xaacded, 2.55, -13.7, 1.4, 0, 0.12, 3, 9);
   const generator = new THREE.PMREMGenerator(renderer);
   try {
     return generator.fromScene(stage, 0.035, 0.1, 80);
@@ -125,7 +125,7 @@ export class OfficeAOPass extends SSAOPass {
             sampleSun += stepSun;
           }
           float forward = max(0., dot(direction, sunDirection));
-          return lit * stride * (.0035 + .019 * pow(forward, 4.));
+          return lit * stride * (.005 + .032 * pow(forward, 4.));
         }
 
         void main()`)

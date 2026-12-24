@@ -39,9 +39,9 @@ export class Menu {
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(26, 1, 0.1, 10);
-    this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.51));
-    const key = new THREE.DirectionalLight(0xffedd7, 3.2);
-    key.position.set(-2.5, 3.65, 2.9);
+    this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.34));
+    const key = new THREE.DirectionalLight(0xffe9cb, 4.1);
+    key.position.set(-3.3, 3.27, 2.5);
     key.target.position.set(0, 1.25, 0);
     key.castShadow = quality.shadows;
     key.shadow.mapSize.set(1024, 1024);
@@ -51,8 +51,8 @@ export class Menu {
     this.scene.add(key, key.target);
     this.rim = new THREE.DirectionalLight(0xffbb65, 6.2);
     this.rim.position.set(-2.5, 1.2, -2.2);
-    const edge = new THREE.DirectionalLight(0xaed8ff, 5.8);
-    edge.position.set(2.4, 2.8, -3.5);
+    const edge = new THREE.DirectionalLight(0xafd9ff, 9.4);
+    edge.position.set(2.8, 2.4, -2.5);
     this.scene.add(this.rim, edge);
 
     this.turn = 0;
@@ -64,8 +64,8 @@ export class Menu {
       const ratio = renderPixelRatio(previewBudget, w, h, Math.min(devicePixelRatio, 1.75));
       renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
-      this.camera.position.set(0, 1.53, Math.max(2.52, 2.92 / this.camera.aspect));
-      this.camera.lookAt(0.055, 1.41, 0);
+      this.camera.position.set(0, 1.4, Math.max(2.34, 2.78 / this.camera.aspect));
+      this.camera.lookAt(0.039, 1.465, 0);
       this.camera.updateProjectionMatrix();
     };
     this.resize();
@@ -209,10 +209,12 @@ export class Menu {
     requestAnimationFrame(this.loop);
     if (this.rig) {
       const time = this.reduceMotion ? 0 : t;
-      this.rig.root.rotation.y = Math.PI + 0.58 + this.turn + Math.sin(time * 0.00048) * 0.095;
-      this.rig.head.rotation.y = -0.32;
+      this.rig.root.rotation.y = Math.PI + 0.46 + this.turn + Math.sin(time * 0.00048) * 0.095;
+      this.rig.head.rotation.y = -0.29 + 0.048 * Math.sin(time * 0.00084);
+      this.rig.torso.rotation.z = 0.052 + Math.sin(time * 0.0019) * 0.009;
+      this.rig.head.rotation.z = -0.095;
       this.rig.update(this.reduceMotion ? 0 : 0.016, {
-        speed: 0, crouch: false, pitch: Math.sin(time * 0.0007) * 0.04, alive: true, onGround: true,
+        speed: 0, crouch: false, pitch: -0.09 + Math.sin(time * 0.0019) * 0.021, alive: true, onGround: true,
       });
     }
     this.renderer.render(this.scene, this.camera);
