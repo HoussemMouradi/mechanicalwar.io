@@ -39,7 +39,7 @@ AK-47 pickups remain.
 ### Checking multiplayer
 
 Refresh all tabs after an update. With two people in the same public match the
-badges below the radar read **V7 · HOST · 2/16** and **V7 · ONLINE · 2/16**.
+badges below the radar read **V8 · HOST · 2/16** and **V8 · ONLINE · 2/16**.
 Press **Tab** to check both callsigns. **OFFLINE · SOLO** means local practice.
 If the connection fails, choose **Retry** to try again or **Practice alone**
 to play solo. A guest only shows ONLINE after receiving the host's match state.

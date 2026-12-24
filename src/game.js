@@ -224,7 +224,7 @@ export class Game {
     if (this.role === 'offline') return this.hud.netBadge('OFFLINE · SOLO');
     if (!this.ready) return this.hud.netBadge('CONNECTING');
     const role = this.role === 'client' ? 'ONLINE' : this.discoverable ? 'HOST' : 'RECONNECTING';
-    const room = this.net.lan ? 'LAN' : 'V7';
+    const room = this.net.lan ? 'LAN' : 'V8';
     this.hud.netBadge(room + ' · ' + role + ' · ' + (1 + this.remotes.size) + '/' + (2 * TEAM_LIMIT));
   }
 

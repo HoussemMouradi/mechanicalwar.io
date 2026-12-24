@@ -471,7 +471,7 @@ test('failed joins require an explicit retry or solo practice', async ({ page })
   expect(await page.evaluate(() => !!(mw.game.ready || mw.game.host))).toBe(false);
   await page.evaluate(() => { window.Peer = window.workingPeer; });
   await page.click('#retryOnline');
-  await expect(page.locator('#netBadge')).toHaveText('V7 · HOST · 1/16', { timeout: 15000 });
+  await expect(page.locator('#netBadge')).toHaveText('V8 · HOST · 1/16', { timeout: 15000 });
   await expect(page.locator('#networkIssue')).toBeHidden();
 });
 

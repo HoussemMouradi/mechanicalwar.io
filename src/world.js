@@ -1,3 +1,4 @@
+import { buildYard } from './yard.js';
 import * as THREE from 'three';
 import { buildAtrium, hangingGarden, polishAisle, HALL } from './atrium.js';
 import { dressOffice } from './studio.js';
@@ -856,6 +857,7 @@ export function buildWorld(scene, quality) {
   }
 
   dressOffice({ M, deco, trim, prop, trs, wallPrint });
+  buildYard({ M, solid, trim, deco, prop, trs });
   const meshes = batch.build(root);
   function nearestDistance(lights, position) {
     let distance = Infinity;

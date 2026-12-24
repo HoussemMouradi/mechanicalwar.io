@@ -74,7 +74,7 @@ function stepBottle(g, dt, colliders, bounds, radius) {
   const to = [g.x + g.vx * dt, g.y + g.vy * dt, g.z + g.vz * dt];
   let impact = Infinity;
   for (const c of colliders) impact = Math.min(impact, entryFraction(from, to, c, radius));
-  for (const [i, min, max] of [[0, bounds.minX, bounds.maxX], [1, 0, 6.6], [2, bounds.minZ, bounds.maxZ]]) {
+  for (const [i, min, max] of [[0, bounds.minX, bounds.maxX], [1, 0, Infinity], [2, bounds.minZ, bounds.maxZ]]) {
     if (to[i] > min + radius && to[i] < max - radius) continue;
     const limit = to[i] <= min + radius ? min + radius : max - radius;
     const delta = to[i] - from[i];
@@ -109,7 +109,6 @@ export function stepGrenade(g, dt, colliders, bounds) {
     g.y = radius; g.vy = Math.abs(g.vy) > 0.75 ? Math.abs(g.vy) * 0.4 : 0;
     const friction = Math.pow(0.055, dt); g.vx *= friction; g.vz *= friction;
   }
-  if (g.y > 6.6 - radius) { g.y = 6.6 - radius; g.vy = -Math.abs(g.vy) * 0.4; }
   for (const [axis, v, min, max] of [['x', 'vx', bounds.minX, bounds.maxX], ['z', 'vz', bounds.minZ, bounds.maxZ]]) {
     if (g[axis] < min + radius || g[axis] > max - radius) {
       g[axis] = Math.max(min + radius, Math.min(max - radius, g[axis])); g[v] *= -0.43;

@@ -11,7 +11,7 @@ function attachLan(server) {
 
   server.on('upgrade', (req, socket, head) => {
     if (req.url !== '/office' || req.headers.origin !== 'http://' + req.headers.host ||
-        req.headers['sec-websocket-protocol'] !== 'mw-v7-' + token || guests.size >= 15) {
+        req.headers['sec-websocket-protocol'] !== 'mw-v8-' + token || guests.size >= 15) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
