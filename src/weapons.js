@@ -107,7 +107,7 @@ function mats() {
     redDot: new THREE.MeshBasicMaterial({ color: 0xff4622 }),
     brass: coat(0xd9a054, 0.46, 0.84),
     warhead: coat(0x414c32, 0.65, 0.3),
-    blade: coat(0xd6e0e6, 0.25, 0.93),
+    blade: coat(0xe1eaf0, 0.29, 0.8),
     print: printAtlas(),
   };
   return MAT;
@@ -798,6 +798,38 @@ const builders = {
   },
 };
 
+// A tapered, translucent strip of reflected light. Its X axis spans the
+// tip's displacement during the shutter interval, in blade-local space.
+let blurTemplate;
+function bladeBlur() {
+  if (!blurTemplate) {
+    const geometry = new THREE.BufferGeometry();
+    const positions = [], colors = [], indices = [];
+    for (let i = 0; i <= 4; i++) {
+      const t = i / 4, fade = (1 - t) ** 2;
+      for (const [radius, width, alpha] of [[0.048, 0.25, 0], [0.19, 0.92, 0.13], [0.234, 1, 0.22]]) {
+        positions.push(t * width, 0, -radius);
+        colors.push(0.79, 0.89, 1, fade * alpha);
+      }
+      if (i) for (let j = 0; j < 2; j++) {
+        const a = i * 3 + j;
+        indices.push(a - 3, a, a + 1, a - 3, a + 1, a - 2);
+      }
+    }
+    geometry.setIndex(indices);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+    const material = new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    });
+    material.forceSinglePass = true;
+    blurTemplate = new THREE.Mesh(geometry, material);
+    blurTemplate.visible = false;
+    blurTemplate.matrixAutoUpdate = false;
+  }
+  return blurTemplate.clone();
+}
+
 const protoCache = new Map();
 export function buildWeapon(type) {
   if (!protoCache.has(type)) {
@@ -825,6 +857,10 @@ export function buildWeapon(type) {
   const clone = protoCache.get(type).clone(true);
   const parts = {};
   clone.traverse(o => { if (o.name) parts[o.name] = o; });
+  if (type === 'knife') {
+    parts.blur = bladeBlur();
+    clone.add(parts.blur);
+  }
   clone.userData.parts = parts;
   return clone;
 }
