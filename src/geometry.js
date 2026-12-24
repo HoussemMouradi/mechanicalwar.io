@@ -95,13 +95,22 @@ function normalise(geo) {
 
 // Collects static geometry and merges it into one mesh per material + shadow setting.
 export class StaticBatch {
-  constructor() { this.groups = new Map(); }
+  constructor(ownerAt) {
+    this.groups = new Map();
+    this.ownerAt = ownerAt;
+    this.byPart = new Map();
+  }
 
-  add(geometry, material, matrix, { cast = true, receive = true } = {}) {
+  add(geometry, material, matrix, { cast = true, receive = true, partId } = {}) {
     const key = material.uuid + (cast ? 'c' : '') + (receive ? 'r' : '');
     if (!this.groups.has(key)) this.groups.set(key, { material, cast, receive, geos: [] });
     const g = normalise(geometry).clone();
     g.applyMatrix4(matrix);
+    if (this.ownerAt) {
+      // Resolve unlabelled trim after all of its possible supports exist.
+      const e = matrix.elements;
+      g.owner = partId === undefined ? [e[12], e[13], e[14]] : partId;
+    }
     this.groups.get(key).geos.push(g);
   }
 
@@ -110,6 +119,7 @@ export class StaticBatch {
     for (const { material, cast, receive, geos } of this.groups.values()) {
       if (!geos.length) continue;
       const merged = mergeGeometries(geos, false);
+      if (this.ownerAt) this.trackParts(merged, geos);
       geos.forEach(g => g.dispose());
       const mesh = new THREE.Mesh(merged, material);
       mesh.castShadow = cast;
@@ -121,6 +131,50 @@ export class StaticBatch {
     }
     this.groups.clear();
     return meshes;
+  }
+
+  // mergeGeometries concatenates index buffers in input order. Track runs of
+  // indices, keeping the vertex buffers and draw call count completely static.
+  trackParts(geometry, geos) {
+    const spans = [];
+    const group = { geometry, spans, original: null };
+    let offset = 0;
+    for (const g of geos) {
+      const id = Array.isArray(g.owner) ? this.ownerAt(...g.owner) : g.owner;
+      if (Number.isInteger(id)) {
+        if (!this.byPart.has(id)) this.byPart.set(id, new Set());
+        this.byPart.get(id).add(group);
+        const last = spans[spans.length - 1];
+        if (last && last.id === id && last.end === offset) last.end += g.index.count;
+        else spans.push({ id, start: offset, end: offset + g.index.count });
+      }
+      offset += g.index.count;
+    }
+    if (spans.length) geometry.index.setUsage(THREE.DynamicDrawUsage);
+  }
+
+  updateParts(changed, broken) {
+    const dirty = new Set();
+    for (const id of changed) for (const group of this.byPart.get(id) || []) dirty.add(group);
+    for (const group of dirty) {
+      const { geometry, spans } = group;
+      const index = geometry.index;
+      // Copy only on first damage. Restore from the pristine indices even
+      // when several holes appear and heal out of order in the same mesh.
+      const original = group.original ??= index.array.slice();
+      let read = 0, write = 0;
+      for (const span of spans) {
+        if (!broken.has(span.id)) continue;
+        if (span.start > read) {
+          index.array.set(original.subarray(read, span.start), write);
+          write += span.start - read;
+        }
+        read = span.end;
+      }
+      index.array.set(original.subarray(read), write);
+      geometry.setDrawRange(0, write + original.length - read);
+      index.needsUpdate = true;
+    }
   }
 }
 
