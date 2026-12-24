@@ -307,6 +307,13 @@ export const TEX = {
     return toTexture(c);
   }),
 
+  artwork: (name, w, h, base) => cached(name, () => {
+    const [canvas, context] = makeCanvas(w, h);
+    context.fillStyle = base;
+    context.fillRect(0, 0, w, h);
+    return applyFinish(toTexture(canvas, { srgb: true, repeat: false }), name);
+  }),
+
   // UV1 spans the complete floor plan. Its irradiance stays registered across
   // all the different albedo tilings and doesn't need extra per-pixel lights.
   bounce: (ceiling, xs, zs, w, d) => cached('bounce:' + ceiling, () => {
@@ -323,9 +330,12 @@ export const TEX = {
     }
     for (const px of xs) for (const pz of zs) {
       if (ceiling) {
-        pool(px, pz, 3.5, 2.8, '#413e34');
-        pool(px, pz, 1.6, 1, '#a8a490');
-      } else pool(px, pz, 4.8, 4.3, px < 0 ? '#726354' : '#536277');
+        pool(px, pz, 3.5, 2.8, '#554630');
+        pool(px, pz, 1.6, 1, '#ebd6ac');
+      } else {
+        pool(px, pz, 4.3, 3.8, px < 0 ? '#80664c' : '#536989');
+        pool(px, pz, 2.5, 1.7, '#514b40');
+      }
     }
     for (const side of [-1, 1]) {
       pool(0, side * d / 2, w, 10, side > 0 ? '#ffc887' : '#7bc5ff');

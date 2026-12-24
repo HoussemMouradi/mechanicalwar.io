@@ -39,9 +39,9 @@ export class Menu {
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(26, 1, 0.1, 10);
-    this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.51));
-    const key = new THREE.DirectionalLight(0xffedd7, 3.2);
-    key.position.set(-2.5, 3.65, 2.9);
+    this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.34));
+    const key = new THREE.DirectionalLight(0xffe9cb, 4.1);
+    key.position.set(-3.3, 3.27, 2.5);
     key.target.position.set(0, 1.25, 0);
     key.castShadow = quality.shadows;
     key.shadow.mapSize.set(1024, 1024);
@@ -51,8 +51,8 @@ export class Menu {
     this.scene.add(key, key.target);
     this.rim = new THREE.DirectionalLight(0xffbb65, 6.2);
     this.rim.position.set(-2.5, 1.2, -2.2);
-    const edge = new THREE.DirectionalLight(0xaed8ff, 5.8);
-    edge.position.set(2.4, 2.8, -3.5);
+    const edge = new THREE.DirectionalLight(0xafd9ff, 9.4);
+    edge.position.set(2.8, 2.4, -2.5);
     this.scene.add(this.rim, edge);
 
     this.turn = 0;
@@ -64,13 +64,37 @@ export class Menu {
       const ratio = renderPixelRatio(previewBudget, w, h, Math.min(devicePixelRatio, 1.75));
       renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
-      this.camera.position.set(0, 1.53, Math.max(2.52, 2.92 / this.camera.aspect));
-      this.camera.lookAt(0.055, 1.41, 0);
+      this.framePreview();
       this.camera.updateProjectionMatrix();
     };
     this.resize();
     this.observer = new ResizeObserver(this.resize);
     this.observer.observe(canvas);
+  }
+
+  framePreview() {
+    if (!this.rig) return;
+    // Fit the weapon's full turn, including the projectile beyond the muzzle.
+    // Measure only on selection and resize, so idle motion never pumps the zoom.
+    const { hold } = this.rig;
+    hold.updateWorldMatrix(true, true);
+    const point = new THREE.Vector3();
+    let radiusSq = 0, bottom = 1.44;
+    hold.traverseVisible(mesh => {
+      if (!mesh.isMesh) return;
+      const { position } = mesh.geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+        radiusSq = Math.max(radiusSq, point.x ** 2 + point.z ** 2);
+        bottom = Math.min(bottom, point.y);
+      }
+    });
+    const radius = Math.sqrt(radiusSq) + 0.04;
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const halfAngle = Math.atan(halfHeight * this.camera.aspect * 0.94);
+    const distance = Math.max(2.46, radius / Math.sin(halfAngle),
+      radius + (1.5 - bottom) / halfHeight);
+    this.camera.position.set(0, 1.44 - (distance - 2.46) * 0.16, distance);
   }
 
   // Cards share one six-portrait sheet baked from the neutral outfits.
@@ -106,6 +130,7 @@ export class Menu {
     const cycle = delta => {
       this.previewType = types[(types.indexOf(this.previewType) + delta + types.length) % types.length];
       this.rig.setPreviewWeapon(this.previewType);
+      this.framePreview();
       $('previewName').textContent = WEAPONS[this.previewType].name;
     };
     $('prevWeapon').addEventListener('click', () => cycle(-1));
@@ -178,6 +203,7 @@ export class Menu {
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = new CharacterRig(this.profile.char, this.profile.team || 0);
     this.rig.setPreviewWeapon(this.previewType);
+    this.framePreview();
     $('previewName').textContent = WEAPONS[this.previewType].name;
     this.scene.add(this.rig.root);
   }
@@ -209,10 +235,12 @@ export class Menu {
     requestAnimationFrame(this.loop);
     if (this.rig) {
       const time = this.reduceMotion ? 0 : t;
-      this.rig.root.rotation.y = Math.PI + 0.58 + this.turn + Math.sin(time * 0.00048) * 0.095;
-      this.rig.head.rotation.y = -0.32;
+      this.rig.root.rotation.y = Math.PI + 0.46 + this.turn + Math.sin(time * 0.00048) * 0.095;
+      this.rig.head.rotation.y = -0.29 + 0.048 * Math.sin(time * 0.00084);
+      this.rig.torso.rotation.z = 0.052 + Math.sin(time * 0.0019) * 0.009;
+      this.rig.head.rotation.z = -0.095;
       this.rig.update(this.reduceMotion ? 0 : 0.016, {
-        speed: 0, crouch: false, pitch: Math.sin(time * 0.0007) * 0.04, alive: true, onGround: true,
+        speed: 0, crouch: false, pitch: -0.09 + Math.sin(time * 0.0019) * 0.021, alive: true, onGround: true,
       });
     }
     this.renderer.render(this.scene, this.camera);

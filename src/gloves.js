@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ripstop } from './finishes.js';
+import { fieldKit, kitUV } from './finishes.js';
 import { StaticBatch, beveledBoxGeo, trs } from './geometry.js';
 
 // Close-up cloth and leather. One tile for all pairs, with colour variation
@@ -30,7 +30,9 @@ const textile = (color, roughness = 0.88) => new THREE.MeshStandardMaterial({
 const leather = textile(0x373733, 0.61), suede = textile(0x675c49), rubber = textile(0x202527, 0.71);
 const thread = new THREE.MeshStandardMaterial({ color: 0xbfa479, roughness: 0.84 });
 const sleeveBase = textile(0xffffff), sleeves = new Map(), forms = new Map();
-sleeveBase.map = ripstop;
+sleeveBase.map = sleeveBase.bumpMap = fieldKit;
+sleeveBase.bumpScale = 0.0012;
+sleeveBase.roughnessMap = null;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // A sweep with tailored cross sections. The radius tapers between stations.
@@ -56,8 +58,8 @@ function sweep(batch, material, stations, width = 1, sides = 10, wrinkle = 0) {
       p.add(center);
       position.setXYZ(idx, p.x, p.y, p.z);
       // A constant circumference keeps the print continuous over the folds.
-      const repeats = material === sleeveBase ? 2 : Math.max(1, Math.round(2 * Math.PI * r / 82));
-      uv.setXY(idx, t * curve.getLength() / 82, j / sides * repeats);
+      if (material === sleeveBase) kitUV(uv, idx, 0, j / sides, t);
+      else uv.setXY(idx, t * curve.getLength() / 82, j / sides * Math.max(1, Math.round(2 * Math.PI * r / 82)));
     }
   }
   // Seal the ends of the tubes so fingertip and cuff openings never

@@ -32,7 +32,11 @@ export function buildWorld(scene, quality) {
   const tv = new THREE.MeshStandardMaterial({ map: M.screens[2].map, emissiveMap: M.screens[2].map, emissive: 0xffffff, emissiveIntensity: 0.7, roughness: 0.2 });
   const vend = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x9fd7ff, emissiveIntensity: 0.9, roughness: 0.3 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
-  const cardboard = new THREE.MeshStandardMaterial({ color: 0xb08850, roughness: 0.95 });
+  const parcel = TEX.artwork('parcel', 768, 768, '#b08850');
+  const cardboard = new THREE.MeshStandardMaterial({ map: parcel, bumpMap: parcel, bumpScale: 0.003, roughness: 0.84 });
+  const print = TEX.artwork('murals', 1536, 1024, '#384452');
+  const mural = new THREE.MeshStandardMaterial({ map: print, emissiveMap: print, emissive: 0xffffff,
+    emissiveIntensity: 0.43, roughness: 0.63 });
   const bookMats = [0x9d412f, 0x486b87, 0x527763, 0xd8c4a8, 0x334155, 0xa17126].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
 
   // Baked contact occlusion remains visible with dynamic shadows disabled. It is
@@ -48,7 +52,7 @@ export function buildWorld(scene, quality) {
 
   // A few extra vertices along painted walls support soft, baked light falloff.
   function plaster(w, h, d, meters) {
-    const g = new THREE.BoxGeometry(w, h, d, Math.ceil(w / 2.2), Math.ceil(h / 0.84), Math.ceil(d / 2.2));
+    const g = new THREE.BoxGeometry(w, h, d, Math.ceil(w / 0.72), Math.ceil(h / 0.42), Math.ceil(d / 0.72));
     const { normal, uv } = g.attributes;
     for (let i = 0; i < uv.count; i++) {
       const a = normal.getX(i) ? d : w, b = normal.getY(i) ? d : h;
@@ -57,10 +61,24 @@ export function buildWorld(scene, quality) {
     return g;
   }
 
+  function carton(w, h, d) {
+    const g = beveledBoxGeo(w, h, d, 0.014);
+    const { position, normal, uv } = g.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const x = position.getX(i) / w, y = position.getY(i) / h, z = position.getZ(i) / d;
+      const nx = normal.getX(i), nz = normal.getZ(i);
+      // Keep the shipping label upright on both axes. The lid is plain tape.
+      if (Math.abs(normal.getY(i)) > 0.5) uv.setXY(i, 0.16 + x * 0.28, 0.74 + z * 0.46);
+      else uv.setXY(i, 0.5 + (nx ? -z * Math.sign(nx) : x * Math.sign(nz)), 0.5 + y);
+    }
+    return g;
+  }
+
   // Box with bottom at y0; textures tile in world space.
   function solid(x, y0, z, w, h, d, mat, opts = {}) {
     const finishEdge = h <= 0.15 && h >= 0.025 && w > 1 && d > 0.4 && [M.wood, M.darkWood, stone].includes(mat);
-    const geo = mat === M.drywall ? plaster(w, h, d, mat.userData.meters) : finishEdge ? beveledBoxGeo(w, h, d, Math.min(0.012, h * 0.25), mat.userData.meters || 0) : boxGeo(w, h, d, mat.userData.meters || 0);
+    const geo = mat === cardboard ? carton(w, h, d)
+      : mat === M.drywall ? plaster(w, h, d, mat.userData.meters) : finishEdge ? beveledBoxGeo(w, h, d, Math.min(0.012, h * 0.25), mat.userData.meters || 0) : boxGeo(w, h, d, mat.userData.meters || 0);
     batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false });
     if (opts.collide !== false) collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, opts);
     if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0);
@@ -188,7 +206,7 @@ export function buildWorld(scene, quality) {
   deco(planeGeo(W, D, 2), floorFinish(M.carpet), trs(0, 0, 0, -Math.PI / 2), false);
   const ceiling = M.ceiling.clone();
   ceiling.lightMap = TEX.bounce(true, xs, zs, W, D);
-  ceiling.lightMapIntensity = 2.4;
+  ceiling.lightMapIntensity = 3.1;
   buildAtrium(batch, M, ceiling, quality);
   hangingGarden(batch, M);
   // Fill the service plenum above each side room. The higher central roof
@@ -248,6 +266,19 @@ export function buildWorld(scene, quality) {
     }
   }
 
+  function gallery(x, z, side) {
+    const panel = planeGeo(6.24, 2.03);
+    const uv = panel.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, (side < 0 ? 0.51 : 0.01) + uv.getY(i) * 0.48);
+    trim(M.frame, x + side * 0.13, 2.12, z, 0.052, 2.12, 6.34);
+    deco(panel, mural, trs(x + side * 0.16, 2.12, z, 0, side * Math.PI / 2), false);
+    trim(M.darkMetal, x + side * 0.195, 3.21, z, 0.206, 0.084, 6.4);
+    trim(M.lightPanel, x + side * 0.242, 3.16, z, 0.081, 0.022, 6.26);
+    for (const sign of [-1, 1]) for (let i = 0; i < 5; i++) {
+      trim(M.darkWood, x + side * 0.136, 2.12, z + sign * (3.32 + 0.18 * i), 0.065, 2.12, 0.106);
+    }
+  }
+
   /* ---------- spawn walls ---------- */
   const spawnGaps = [[-19, -15.5], [-2.5, 2.5], [15.5, 19]];
   wall('z', -28, BOUNDS.minZ, BOUNDS.maxZ, spawnGaps);
@@ -280,7 +311,8 @@ export function buildWorld(scene, quality) {
         for (let i = 1; i < panels; i++) trim(M.greyPlastic, x, 2.18, seg.a + i * len / panels, 0.205, 2.27, 0.014);
         for (const face of [-1, 1]) {
           const ry = face * Math.PI / 2;
-          if (len > 10) {
+          if (face === side && len < 10) gallery(x, mid, side);
+          else if (len > 10) {
             trim(M.darkWood, x + face * 0.12, 1.95, mid, 0.04, 1.73, 3.48);
             const board = Math.sign(mid) === face ? M.blueprint : M.notices;
             deco(planeGeo(3.32, 1.59), board, trs(x + face * 0.145, 1.95, mid, 0, ry), false);
@@ -447,7 +479,7 @@ export function buildWorld(scene, quality) {
   solid(-4.4, 0.9, 26.49, 0.3, 0.12, 0.01, M.screens[3], { collide: false });
   for (const z of [17.5, 20.5, 23.5]) {
     solid(5.5, 0, z, 0.5, 1.9, 2.4, M.darkMetal, { collide: true });
-    for (let s = 0; s < 3; s++) deco(boxGeo(0.4, 0.28, 0.35), cardboard, trs(5.5, 0.35 + s * 0.6, z - 0.7 + (s % 2) * 0.5));
+    for (let s = 0; s < 3; s++) deco(carton(0.4, 0.28, 0.35), cardboard, trs(5.5, 0.35 + s * 0.6, z - 0.7 + (s % 2) * 0.5));
   }
   for (let z = 17; z < 25; z += 0.5) solid(-5.6, 0, z, 0.5, 1.95, 0.48, z % 1 === 0 ? M.frame : M.darkMetal, { collide: false });
   collider(-5.6, 0.975, 20.75, 0.25, 0.975, 4.1);
@@ -638,7 +670,7 @@ export function buildWorld(scene, quality) {
     for (const dx of [-0.32, 0.32]) for (const dz of [-1.47, 1.47]) solid(x + dx, 0, z + dz, 0.05, 2.2, 0.05, M.orangeTrim, { collide: false });
     for (const y of levels) {
       solid(x, y, z, 0.7, 0.04, 3, M.metal, { collide: false });
-      for (let k = -1; k <= 1; k++) if ((k + y * 10 | 0) % 3) deco(boxGeo(0.5, 0.34, 0.7), cardboard, trs(x, y + 0.21, z + k * 0.92, 0, (k * 0.13) % 0.2));
+      for (let k = -1; k <= 1; k++) if ((k + y * 10 | 0) % 3) deco(carton(0.5, 0.34, 0.7), cardboard, trs(x, y + 0.21, z + k * 0.92, 0, (k * 0.13) % 0.2));
     }
     collider(x, 1.1, z, 0.35, 1.1, 1.5);
   }
@@ -758,6 +790,11 @@ export function buildWorld(scene, quality) {
 
   dressOffice({ M, deco, trim, prop, trs });
   const meshes = batch.build(root);
+  function nearestDistance(lights, position) {
+    let distance = Infinity;
+    for (const light of lights) distance = Math.min(distance, Math.abs(position - light));
+    return distance;
+  }
   for (const m of meshes) {
     if (m.material === M.contactShadow || m.material === M.windowLight) {
       m.renderOrder = 1;
@@ -777,11 +814,17 @@ export function buildWorld(scene, quality) {
       for (let i = 0; i < p.count; i++) {
         const y = p.getY(i), x = p.getX(i), z = p.getZ(i);
         const distance = Math.min(y, WALL_H - y);
-        const edge = 0.52 + 0.48 * smoothstep(distance, 0, 0.78);
+        const edge = 0.27 + 0.73 * smoothstep(distance, 0, 0.82);
         const daylight = smoothstep(Math.abs(z), 19, 28);
-        const rhythm = 1 + 0.21 * Math.cos((x + z) * Math.PI / 2.8);
-        const light = edge * (0.63 + 0.78 * smoothstep(y, 0, 2.7)) * rhythm;
-        tint.setXYZ(i, light + daylight * 0.36, light + daylight * 0.58, light + daylight * 0.87);
+        // Project soft cones from the nearest banks of downlights.
+        const dx = nearestDistance(xs, x);
+        const dz = nearestDistance(zs, z);
+        const radius = 1.45 + (WALL_H - y) * 0.55;
+        const pool = Math.exp(-(dx * dx + dz * dz) / (radius * radius)) * smoothstep(y, 0, 2.7);
+        const base = edge * (0.43 + 0.57 * smoothstep(y, 0, 2.7));
+        const warm = x < 0 ? 1.56 : 0.93, cool = x > 0 ? 1.45 : 0.78;
+        tint.setXYZ(i, base + pool * warm + daylight * 0.25, base + pool * 1.14 + daylight * 0.5,
+          base + pool * cool + daylight * 0.83);
       }
       m.geometry.setAttribute('color', tint);
     }
@@ -816,10 +859,10 @@ export const SPAWNS = {
 
 function addLights(scene, quality) {
   const lights = [];
-  scene.fog = new THREE.FogExp2(0x93afc7, 0.0072);
-  scene.add(new THREE.HemisphereLight(0xb9daff, 0x977258, 0.61));
+  scene.fog = new THREE.FogExp2(0x94b6d4, 0.009);
+  scene.add(new THREE.HemisphereLight(0xb5daff, 0x9e7763, 0.46));
 
-  const sun = new THREE.DirectionalLight(0xffd39c, quality.shadows ? 7.3 : 1.34);
+  const sun = new THREE.DirectionalLight(0xffdaac, quality.shadows ? 8.6 : 1.34);
   sun.position.set(46, 52, 33);
   sun.target.position.set(0, 0, 0);
   scene.add(sun, sun.target);
@@ -833,7 +876,7 @@ function addLights(scene, quality) {
 
   // Three r160 uses the viewing camera's layers for both shadow passes.
   // Clip away everything above the lamps using the vertical key's near plane.
-  const overhead = new THREE.DirectionalLight(0xbcd9ff, quality.shadows ? 1.12 : 1.32);
+  const overhead = new THREE.DirectionalLight(0xbcd9ff, quality.shadows ? 0.86 : 1.24);
   overhead.position.set(0, 40, 0);
   overhead.target.position.set(0, 0, 0);
   scene.add(overhead, overhead.target);

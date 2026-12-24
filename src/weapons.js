@@ -92,9 +92,9 @@ function mats() {
     color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00035 : 0.00021,
   });
   MAT = {
-    gunMetal: coat(0x545c63, 0.57, 0.79),
-    blued: coat(0x28323a, 0.49, 0.81),
-    polymer: coat(0x272d32, 0.9, 0.04, rubber),
+    gunMetal: coat(0x68737c, 0.48, 0.75),
+    blued: coat(0x34404e, 0.43, 0.74),
+    polymer: coat(0x302f2d, 0.86, 0.04, rubber),
     steel: coat(0xa4b0b5, 0.33, 0.93),
     wood: coat(0xa4582f, 0.62, 0.08, finish('wood', 129)),
     bakelite: coat(0x763924, 0.58, 0.09, rubber),
@@ -103,7 +103,7 @@ function mats() {
     anodizedTan: coat(0xb89766, 0.57, 0.67),
     recess: new THREE.MeshStandardMaterial({ color: 0x0c1014, roughness: 0.95 }),
     lens: new THREE.MeshPhysicalMaterial({ color: 0x105378, roughness: 0.12, metalness: 0.66, emissive: 0x062237, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0.75 }),
-    glass: new THREE.MeshStandardMaterial({ color: 0x22847d, roughness: 0.13, metalness: 0.3, transparent: true, opacity: 0.32, depthWrite: false }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x21a3ae, roughness: 0.08, metalness: 0.48, transparent: true, opacity: 0.46, depthWrite: false }),
     redDot: new THREE.MeshBasicMaterial({ color: 0xff4622 }),
     brass: coat(0xd9a054, 0.46, 0.84),
     warhead: coat(0x414c32, 0.65, 0.3),
@@ -239,6 +239,14 @@ function optic(g, M, y, z, wide) {
     bevelBox(g, 0.006, 0.015, 0.052, M.polymer, side * 0.024, y - 0.021, z - 0.002);
     for (const dz of [-0.018, 0.012]) sidePin(g, side * 0.027, y - 0.021, z + dz, M, 0.004);
   }
+  // Recessed battery cap, windage screw and torque markings.
+  for (const side of SIDES) {
+    const x = side * (half + 0.003);
+    cyl(g, 0.011, 0.011, 0.008, M.gunMetal, x, y, z, 16).rotation.set(0, 0, HALF_PI);
+    cyl(g, 0.009, 0.009, 0.002, M.blued, x + side * 0.004, y, z, 16).rotation.set(0, 0, HALF_PI);
+    box(g, 0.001, 0.002, 0.012, M.steel, x + side * 0.005, y, z, -0.6);
+    for (let i = 0; i < 4; i++) box(g, 0.001, 0.003, 0.0015, M.steel, x, y + 0.011, z - 0.006 + i * 0.004);
+  }
   mesh(g, new THREE.CircleGeometry(0.0011, 12), M.redDot, 0, y, z - 0.004);
   if (wide) mesh(g, new THREE.RingGeometry(0.0045, 0.005, 24), M.redDot, 0, y, z - 0.004);
 }
@@ -280,6 +288,11 @@ const builders = {
       bevelBox(slide, 0.008, 0.009, 0.010, M.blued, side * 0.008, 0.073, 0.052, 0.0015);
       cyl(slide, 0.00155, 0.00155, 0.001, M.steel, side * 0.008, 0.073, 0.057, 12);
       sidePin(g, side * 0.016, 0.023, 0.001, M);
+    }
+    for (let i = 0; i < 3; i++) {
+      const z = -0.097 + i * 0.021;
+      bevelBox(slide, 0.013, 0.0014, 0.012, M.recess, 0, 0.068, z);
+      bevelBox(slide, 0.009, 0.001, 0.009, M.brass, 0, 0.0684, z);
     }
     stamp(slide, 0, 0.063, -0.0165, 0.049, -0.042);
     bevelBox(slide, 0.005, 0.008, 0.011, M.blued, 0, 0.073, -0.12, 0.0009);
@@ -585,6 +598,21 @@ const builders = {
       bevelBox(g, 0.010, 0.012, 0.019, M.gunMetal, side * 0.024, 0.006, 0.026).rotation.x = -0.47;
     }
     for (const z of [-0.394, -0.178, -0.164]) cyl(g, 0.032, 0.032, 0.009, M.blued, 0, 0.030, z);
+    // Oxide receiver, sand-coloured furniture and matching witness stripes.
+    for (const side of SIDES) {
+      bevelBox(g, 0.006, 0.031, 0.074, M.tan, side * 0.022, -0.028, -0.072, 0.003);
+      for (let i = 0; i < 3; i++) {
+        box(g, 0.003, 0.018, 0.005, M.blued, side * 0.025, -0.028, -0.091 + i * 0.01, -0.36);
+      }
+      bevelBox(g, 0.007, 0.021, 0.082, M.tan, side * 0.033, 0.03, -0.23);
+      for (let i = 0; i < 9; i++) {
+        bevelBox(g, 0.004, 0.018, 0.004, M.polymer, side * 0.036, 0.03, -0.263 + i * 0.008);
+      }
+      sidePin(g, side * 0.023, 0.021, -0.012, M, 0.006);
+      bevelBox(g, 0.006, 0.009, 0.031, M.steel, side * 0.025, 0.017, 0.002).rotation.x = -0.3;
+    }
+    bevelBox(g, 0.05, 0.026, 0.15, M.tan, 0, 0.045, 0.253, 0.009);
+    for (const z of [0.203, 0.216]) bevelBox(g, 0.052, 0.029, 0.007, M.blued, 0, 0.045, z);
     stamp(g, 6, 0.083, -0.0218, 0.035, -0.027);
     cyl(g, 0.012, 0.011, 0.16, M.blued, 0, 0.03, -0.47);
     cyl(g, 0.016, 0.016, 0.055, M.gunMetal, 0, 0.03, -0.56);
@@ -787,7 +815,7 @@ export function buildWeapon(type) {
         const [x, y, z] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
         const chamfer = 1 - THREE.MathUtils.smoothstep(Math.abs(Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - 0.707), 0.005, 0.038);
         const wear = 0.53 + 0.27 * Math.cos(position.getZ(i) * 616) + 0.2 * Math.sin(position.getX(i) * 435);
-        const light = 0.89 + 0.14 * y + chamfer * wear * (0.33 + 1.35 * o.material.metalness);
+        const light = 0.86 + 0.18 * y + chamfer * wear * (0.51 + 2.3 * o.material.metalness);
         tint.setXYZ(i, light, light, light);
       }
       o.geometry.setAttribute('color', tint);
@@ -804,7 +832,7 @@ export function buildWeapon(type) {
 // Where hands hold each weapon (weapon-local space) and where it sits in the view.
 export const GRIPS = {
   knife: { r: [0, 0.017, 0.035], l: null, view: [0.16, -0.15, -0.395], vr: [0.16, 0.38, 0.30] },
-  glock: { r: [0, -0.03, 0.04], l: [-0.012, -0.04, 0.03], view: [0.14, -0.129, -0.44], vr: [0.025, 0.105, -0.065] },
+  glock: { r: [0, -0.03, 0.04], l: [-0.012, -0.04, 0.03], view: [0.129, -0.132, -0.383], vr: [0.033, 0.192, -0.1] },
   mp5: { r: [0, -0.035, 0.055], l: [0, 0.0, -0.25], view: [0.15, -0.16, -0.4], vr: [0.006, 0.103, -0.045] },
   ump45: { r: [0, -0.051, 0.057], l: [0, -0.003, -0.242], view: [0.15, -0.17, -0.4], vr: [0.006, 0.103, -0.045] },
   scar: { r: [0, -0.051, 0.07], l: [0, 0.005, -0.254], view: [0.16, -0.18, -0.42], vr: [0.006, 0.103, -0.045] },
