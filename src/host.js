@@ -1,4 +1,4 @@
-import { Demolition, fleetSpots, tankSpots } from './demolition.js';
+import { Demolition, fleetSpots, tankSpots, propBox } from './demolition.js';
 import { Driving } from './driving.js';
 import { Fuel } from './fuel.js';
 import { MAX_HP, TEAM_LIMIT, SCORE_TO_WIN, RESPAWN_DELAY, WEAPONS, PROPS, TEAMS, CHARACTERS } from './config.js';
@@ -37,6 +37,7 @@ export class Host {
     this.grenades.clear();
     SUPPLY_SPOTS.forEach((s, i) => this.supplies.set('s' + i, { id: 's' + i, ...s }));
     this.cars.clear();
+    this.rockets = new Set();
     this.showroom = null;
     this.guns.clear();
     this.world.gunSpots.forEach((s, i) => {
@@ -166,7 +167,7 @@ export class Host {
     const p = this.players.get(from);
     if (m.type !== 'join' && !p) return;
     if (p) p.last = now();
-    if (p?.vehicle && !['st', 'exit', 'leave', 'blast'].includes(m.type)) return;
+    if (p?.vehicle && !['st', 'exit', 'leave'].includes(m.type)) return;
     switch (m.type) {
       case 'enter':
         if (p.alive && !p.propId && this.phase === 'live') {
@@ -196,7 +197,11 @@ export class Host {
       case 'drive': this.launchCar(p, m); break;
       case 'fire': {
         if (!Object.hasOwn(WEAPONS, m.w) || m.w === 'plus') return;
-        if (!p.alive || this.phase !== 'live') return;
+        const w = WEAPONS[m.w];
+        if (!p.alive || p.propId || this.phase !== 'live' || (w.slot === 1 && p.primary !== m.w)) return;
+        const vector = a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
+        if (!vector(m.o) || !Array.isArray(m.e) || !m.e.length || m.e.length > (w.pellets || 1) || !m.e.every(vector)) return;
+        if (w.rocket && !this.launchRocket(p, m)) return;
         this.cancelUse(p);
         this.demolition.shoot(p, m);
         this.game.net.broadcast({ ...m, by: from }, from);
@@ -204,7 +209,6 @@ export class Host {
         break;
       }
       case 'hit': this.onHit(p, m); break;
-      case 'blast': this.onBlast(p, m); break;
       case 'pickup': this.onPickup(p, m); break;
       case 'drop': this.onDrop(p, m); break;
       case 'grab': this.onGrab(p, m); break;
@@ -399,7 +403,7 @@ export class Host {
       weapon = 'prop:' + prop.type;
     } else {
       const w = WEAPONS[weapon];
-      if (!w || w.car) return;
+      if (!w || w.car || w.rocket) return;
       if (w.slot === 1 && s.primary !== weapon) return;
       const backstab = w.melee && m.back && Math.cos(t.yaw - s.yaw) > 0.5;
       const max = backstab ? MAX_HP * 1.2 : w.dmg * (m.head ? w.headMult : 1) * (w.pellets || 1);
@@ -440,33 +444,9 @@ export class Host {
       this.emit({ type: 'guns', list: this.gunList() });
     }
     for (const car of this.cars.values()) {
-      // Sweep the whole tick, including thin windows. Resolve the last clear
-      // point so cover still shields the room on the other side of a wall.
-      const point = d => car.origin.map((v, i) => v + d * car.dir[i]);
-      const start = point(car.distance);
-      const volume = this.world.colliders.slice();
-      for (const t of this.players.values()) {
-        if (!t.alive || t.team === car.owner.team) continue;
-        const hy = t.cr ? 0.63 : 0.9;
-        volume.push({ x: t.x, y: t.y + hy, z: t.z, hx: 0.3, hy, hz: 0.3 });
-      }
-      const clear = d => {
-        const end = point(d);
-        return end[1] > 0.24 && end[1] < 6.36 && clearSegment(start, end, volume, 0.24);
-      };
-      let distance = Math.min(w.range, car.distance + dt * w.flightSpeed);
-      if (clear(distance)) {
-        car.distance = distance;
-        if (distance < w.range) continue;
-      } else {
-        for (let i = 0; i < 10; i++) {
-          const mid = (distance + car.distance) / 2;
-          if (clear(mid)) car.distance = mid;
-          else distance = mid;
-        }
-      }
+      const pos = this.sweep(car, dt, w.flightSpeed, w.range, 0.24);
+      if (!pos) continue;
       this.cars.delete(car.id);
-      const pos = point(car.distance);
       this.emit({ type: 'crash', id: car.id, by: car.by, p: pos });
       for (const t of this.players.values()) {
         if (!t.alive || (t.team === car.owner.team && t.id !== car.by)) continue;
@@ -480,13 +460,50 @@ export class Host {
     }
   }
 
-  onBlast(s, m) {
-    if (this.phase !== 'live') return;
-    if (!s.alive && now() - s.diedAt > 3000) return;
-    if (s.primary !== 'rpg' || now() - s.lastShot < 900) return;
-    s.lastShot = now();
-    const [x, y, z] = (m.p || []).map(Number);
-    if (![x, y, z].every(Number.isFinite)) return;
+  sweep(shot, dt, speed, range, radius) {
+    // Sweep the whole tick, including thin windows. Resolve the last clear
+    // point so cover still shields the room on the other side of a wall.
+    const point = d => shot.origin.map((v, i) => v + d * shot.dir[i]);
+    const start = point(shot.distance);
+    const volume = this.world.colliders.slice();
+    for (const p of this.props.values()) if (p.state === 'rest' && !PROPS[p.type].solid) volume.push(propBox(p));
+    for (const t of this.players.values()) {
+      if (!t.alive || t.team === shot.owner.team) continue;
+      const hy = t.cr ? 0.63 : 0.9;
+      volume.push({ x: t.x, y: t.y + hy, z: t.z, hx: 0.3, hy, hz: 0.3 });
+    }
+    const clear = d => {
+      const end = point(d);
+      return end[1] > radius && clearSegment(start, end, volume, radius);
+    };
+    let distance = Math.min(range, shot.distance + dt * speed);
+    if (clear(distance)) {
+      shot.distance = distance;
+      if (distance < range) return null;
+    } else {
+      for (let i = 0; i < 10; i++) {
+        const mid = (distance + shot.distance) / 2;
+        if (clear(mid)) shot.distance = mid;
+        else distance = mid;
+      }
+    }
+    return point(shot.distance);
+  }
+
+  launchRocket(p, m) {
+    const gun = this.guns.get(p.gunId);
+    if (gun?.type !== 'rpg' || gun.heldBy !== p.id || gun.cooldown > 0 || !(gun.ammo + gun.res)) return false;
+    const delta = m.e[0].map((v, i) => v - m.o[i]);
+    const length = Math.hypot(...delta);
+    if (Math.abs(length - 10) > 0.1) return false;
+    const origin = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
+    this.rockets.add({ owner: p, origin, dir: delta.map(v => v / length), distance: 0 });
+    if (gun.ammo) gun.ammo--; else gun.res--;
+    gun.cooldown = WEAPONS.rpg.reload - 0.1;
+    return true;
+  }
+
+  detonateRocket(s, [x, y, z]) {
     this.emit({ type: 'blast', by: s.id, p: [x, y, z] });
     const w = WEAPONS.rpg;
     for (const t of this.players.values()) {
@@ -544,7 +561,11 @@ export class Host {
     } else if (g) {
       g.heldBy = null;
       g.x = p.x + Math.sin(p.yaw) * -0.6; g.z = p.z + Math.cos(p.yaw) * -0.6; g.y = p.y + 0.06;
-      g.ammo = Math.max(0, ammo | 0); g.res = Math.max(0, res | 0);
+      if (g.type === 'rpg') {
+        if (!g.ammo && g.res) { g.ammo++; g.res--; }
+      } else {
+        g.ammo = Math.max(0, ammo | 0); g.res = Math.max(0, res | 0);
+      }
     }
     p.gunId = null; p.primary = null;
     this.emit({ type: 'guns', list: this.gunList() });
@@ -707,6 +728,12 @@ export class Host {
       this.fuel.step(dt);
     }
     this.simulateCars(dt);
+    if (this.phase === 'live') for (const rocket of this.rockets) {
+      const pos = this.sweep(rocket, dt, 42, WEAPONS.rpg.range, 0.05);
+      if (!pos) continue;
+      this.rockets.delete(rocket);
+      this.detonateRocket(rocket.owner, pos);
+    }
     this.simulateProps(dt);
     this.simulateSurvival(dt);
     this.simulateGrenades(dt);

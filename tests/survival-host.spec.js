@@ -431,3 +431,23 @@ test('Molotov ignites on contact, burns a tank and replicates fire and explosive
   expect(host.welcome(a).district.fires).toEqual([]);
   expect(host.welcome(a).district.tanks.some(o => o.id === t.id)).toBe(true);
 });
+
+test('only a host-swept rocket can cause an RPG breach, even when the shooter drops it', () => {
+  const { host, a, messages } = fixture();
+  const wall = { id: 0, partId: 0, kind: 'concrete', hp: 150, x: 0, y: 1.5, z: -4, hx: 1, hy: 1.5, hz: 0.1 };
+  host.world.parts = [wall];
+  host.world.colliders.push(wall);
+  host.world.gunSpots.push({ type: 'rpg', x: 0, y: 1, z: -1 });
+  host.seed();
+  host.handle(a.id, { type: 'pickup', id: 'g0' });
+  host.handle(a.id, { type: 'blast', p: [0, 1, -4] });
+  expect(host.welcome(a).broken).toEqual([]);
+  const shot = { type: 'fire', w: 'rpg', o: [0, 1.64, 0], e: [[0, 1.64, -10]] };
+  host.handle(a.id, shot);
+  host.handle(a.id, shot);
+  expect(host.rockets.size).toBe(1);
+  host.handle(a.id, { type: 'drop' });
+  host.tick(0.15);
+  expect(host.welcome(a).broken).toEqual([0]);
+  expect(messages.find(m => m.type === 'blast').p[2]).toBeCloseTo(-3.85, 1);
+});

@@ -695,7 +695,7 @@ export class Game {
   castPlayers(o, d, maxD) {
     let best = null;
     for (const p of this.remotes.values()) {
-      if (!p.alive || p.team === this.me.team) continue;
+      if (!p.alive || p.vehicle || p.team === this.me.team) continue;
       const hp = p.rig.head.getWorldPosition(_head);
       const th = raySphere(o, d, hp.x, hp.y + 0.01, hp.z, 0.16);
       const bh = p.crouch ? 0.62 : 0.8;
@@ -807,7 +807,7 @@ export class Game {
     if (t || wall.normal) {
       this.shake = Math.max(this.shake, 0.026);
       this.kick.vz += 0.32;
-      audio.impact(end, true);
+      audio.knifeImpact(end, !t);
     }
     if (t) {
       const behind = Math.cos(t.p.ryaw - this.me.yaw) > 0.6;
@@ -888,9 +888,8 @@ export class Game {
         const t = this.castPlayers(r.pos, r.dir, step + 0.4);
         if (t) hitPoint = r.pos.clone().addScaledVector(r.dir, t.t);
       }
-      if (!hitPoint && r.life > 3.5) hitPoint = r.pos.clone();
+      if (!hitPoint && r.life * 42 >= WEAPONS.rpg.range) hitPoint = r.pos.clone();
       if (hitPoint) {
-        if (r.owner === this.me.id) this.request({ type: 'blast', p: hitPoint.toArray().map(r2) });
         this.scene.remove(r.mesh);
         this.rockets.splice(i, 1);
         continue;
