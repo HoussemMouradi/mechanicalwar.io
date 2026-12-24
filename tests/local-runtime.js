@@ -13,4 +13,21 @@ async function localRuntime(context) {
   // Font availability is unrelated to gameplay; system fallbacks are intentional.
   await context.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
 }
-module.exports = { localRuntime };
+
+async function enterOffice(page, { team = 1, char = 'manager', name = 'Tester' } = {}) {
+  await page.goto('/');
+  await page.fill('#name', name);
+  await page.click(`.team-card[data-team="${team}"]`);
+  await page.click(`.char-card[data-char="${char}"]`);
+  // Defer GPU submission before the first frame can block the join handshake
+  // on software WebGL. Simulation, networking and explicit renders still run.
+  await page.locator('#play').evaluate(button => button.addEventListener('click', () => {
+    const g = window.mw.game;
+    g.renderNow = g.render.bind(g);
+    g.render = () => {};
+  }, { once: true }));
+  await page.click('#play');
+  await page.waitForFunction(() => window.mw.game?.ready === true, null, { timeout: 25000 });
+  await page.evaluate(() => window.mw.game.setPaused(false));
+}
+module.exports = { localRuntime, enterOffice };

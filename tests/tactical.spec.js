@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { localRuntime } = require('./local-runtime');
+const { localRuntime, enterOffice } = require('./local-runtime');
 
 test.beforeEach(async ({ context }) => localRuntime(context));
 
@@ -98,23 +98,6 @@ async function mockPeer(page, { offline = false } = {}) {
   }));
 }
 
-async function enterOffice(page, { team = 1, char = 'manager', name = 'Tester' } = {}) {
-  await page.goto('/');
-  await page.fill('#name', name);
-  await page.click(`.team-card[data-team="${team}"]`);
-  await page.click(`.char-card[data-char="${char}"]`);
-  await page.click('#play');
-  await page.waitForFunction(() => window.mw.game?.ready === true, null, { timeout: 25000 });
-  await page.evaluate(() => {
-    const g = window.mw.game;
-    g.setPaused(false);
-    // These tests assert input, simulation, model transforms, network and HUD.
-    // The dedicated graphics suite submits full frames for every quality preset.
-    // Avoid tying real-time gameplay timers to a CI software GPU's frame time.
-    g.renderNow = g.render.bind(g);
-    g.render = () => {};
-  });
-}
 
 // Real keyboard interactions, with movement placed deterministically beside an
 // actual map item. This avoids fragile software-WebGL walks across the office.

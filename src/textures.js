@@ -262,14 +262,34 @@ export const TEX = {
 
   // Bright atmospheric perspective behind the nearer, parallax-moving towers.
   city: () => cached('city', () => {
-    const [c, x] = makeCanvas(2048, 512), r = rand(71);
-    const sky = x.createLinearGradient(0, 0, 0, 512);
-    sky.addColorStop(0, '#65aed9'); sky.addColorStop(0.31, '#d2edfa');
-    sky.addColorStop(0.39, '#fff1cf'); sky.addColorStop(1, '#8fafa9');
-    x.fillStyle = sky; x.fillRect(0, 0, 2048, 512);
+    const [c, x] = makeCanvas(2048, 1024), r = rand(71);
+    x.translate(0, 512);
+    const sky = x.createLinearGradient(0, -512, 0, 512);
+    sky.addColorStop(0, '#2868ac'); sky.addColorStop(0.5, '#65aed9');
+    sky.addColorStop(0.655, '#d2edfa');
+    sky.addColorStop(0.695, '#fff1cf'); sky.addColorStop(1, '#8fafa9');
+    x.fillStyle = sky; x.fillRect(0, -512, 2048, 1024);
+    const clouds = rand(39);
+    x.save();
+    x.scale(1, 0.36);
+    for (let i = 0; i < 16; i++) {
+      const cx = clouds() * 2048, cy = clouds() * 1100 - 800;
+      for (let j = 0; j < 28; j++) {
+        const px = cx + clouds() * 230 - 115, py = cy + clouds() * 65, size = 28 + clouds() * 72;
+        for (const u of [px, px - 2048, px + 2048]) {
+          if (u + size < 0 || u - size > 2048) continue;
+          const puff = x.createRadialGradient(u, py, 0, u, py, size);
+          puff.addColorStop(0, 'rgba(255,252,245,.16)');
+          puff.addColorStop(1, 'rgba(255,255,255,0)');
+          x.fillStyle = puff;
+          x.fillRect(u - size, py - size, size * 2, size * 2);
+        }
+      }
+    }
+    x.restore();
     // Stepped setbacks, rooftop equipment, sunlit edges and curtain walls.
     for (let layer = 0; layer < 3; layer++) {
-      x.globalAlpha = [0.28, 0.47, 0.82][layer];
+      x.globalAlpha = [0.2, 0.35, 0.65][layer];
       for (let px = -8; px < 2048;) {
         const w = Math.floor(22 + r() * 64), top = Math.floor(170 + r() * 74 + layer * 32 - Math.pow(r(), 6) * 132);
         const stripe = Math.round(4 + layer * 3), side = Math.floor(w * 0.23);
@@ -289,7 +309,9 @@ export const TEX = {
       }
     }
     x.globalAlpha = 1;
-    return toTexture(c, { repeat: false });
+    const panorama = toTexture(c, { repeat: false });
+    panorama.wrapS = THREE.RepeatWrapping;
+    return panorama;
   }),
 
   facade: () => cached('facade', () => {
@@ -701,7 +723,7 @@ export function materials() {
       envMapIntensity: 1.0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     }),
     facade: new THREE.MeshBasicMaterial({ map: TEX.facade(), toneMapped: false }),
-    city: new THREE.MeshBasicMaterial({ map: TEX.city(), toneMapped: false, color: 0xffffff }),
+    city: new THREE.MeshBasicMaterial({ map: TEX.city(), toneMapped: false, fog: false }),
     rack: std({ map: TEX.rack(), emissiveMap: TEX.rack(), emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.5, metalness: 0.4 }),
     blueprint: std({ map: TEX.blueprint(), roughness: 0.73 }),
     notices: std({ map: TEX.notices(), roughness: 0.82 }),

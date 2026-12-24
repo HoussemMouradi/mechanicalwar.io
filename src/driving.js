@@ -253,12 +253,22 @@ export class Driving {
 
   environment(v) {
     const { bounds: b, colliders } = this.host.world;
+    // The moving cutting edge can shear a panel even at zero throttle.
+    const lifting = v.health && v.controls?.tool && v.tool > 0 && v.tool < 1;
+    const edge = lifting && { ...v, hz: 0.35, x: v.x - v.sin * v.hz, z: v.z - v.cos * v.hz };
+    if (edge) orient(edge, v.yaw);
+    const height = v.kind === 'loader' ? 0.35 + 1.65 * v.tool : 0.5 + 0.87 * v.tool;
     // crush() may remove a collider synchronously.
     for (let i = colliders.length - 1; i >= 0; i--) {
       const c = colliders[i];
-      if (!c || c.vehicleId != null || c.y - c.hy >= v.height || c.y + c.hy <= 0.04) continue;
+      if (!c || c.vehicleId != null || c.y - c.hy >= v.height || c.y + c.hy <= 0.04 || this.cleared.has(c)) continue;
+      if (edge && !c.indestructible && Math.abs(c.y - height) < c.hy + 0.4 && contact(edge, c) &&
+          this.host.crush(c, v, 3)) {
+        this.cleared.add(c);
+        continue;
+      }
       const n = contact(v, c);
-      if (n && !this.cleared.has(c)) this.wall(v, n.x, n.z, n.depth, c);
+      if (n) this.wall(v, n.x, n.z, n.depth, c);
     }
     if (v.x - v.ax < b.minX) this.wall(v, 1, 0, b.minX + v.ax - v.x);
     if (v.x + v.ax > b.maxX) this.wall(v, -1, 0, v.x + v.ax - b.maxX);

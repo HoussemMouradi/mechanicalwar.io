@@ -11,13 +11,16 @@ async function launch(page, context, quality) {
     localStorage.setItem('mw.team', '1');
   }, quality);
   await page.goto('/');
+  // Stop automatic frames at startup, before a software GPU can queue extra draws.
+  await page.locator('#play').evaluate(button => button.addEventListener('click', () => {
+    window.mw.game.disposed = true;
+  }, { once: true }));
   await page.click('#play');
   await page.waitForFunction(() => window.mw?.game?.ready, null, { timeout: 45000 });
   // Freeze simulation, not rendering assertions. This makes repeatable, exact
   // camera comparisons possible on slow software GPUs without input races.
   await page.evaluate(() => {
     const g = window.mw.game;
-    g.disposed = true;
     g.worker?.terminate(); clearInterval(g.tickTimer);
     g.me.pos.set(-11, 0, 9); g.me.yaw = -0.7; g.me.pitch = -0.04;
     g.updateCamera(1); g.updateViewmodel(0); g.setPaused(false);
@@ -29,7 +32,8 @@ async function launch(page, context, quality) {
 
 for (const quality of ['low', 'medium', 'high', 'ultra']) {
   test(`${quality}: render, resize, scope and transparent smoke stay correct`, async ({ browser }, testInfo) => {
-    test.setTimeout(120000);
+    // Software WebGL has to rasterize and read back multiple full-DPR frames.
+    test.setTimeout(quality === 'ultra' ? 300000 : 180000);
     const context = await browser.newContext({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 2 });
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));

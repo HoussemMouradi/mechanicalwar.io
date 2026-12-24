@@ -204,14 +204,20 @@ export class District {
     const { me, world } = this.game, v = this.ride;
     const height = specs[v.kind][2];
     const pivot = me.pos.clone().setY(height + 0.1);
-    const back = vec(Math.sin(me.yaw), 0.38, Math.cos(me.yaw)).normalize();
-    let length = 7.6;
-    for (const b of world.colliders) {
-      if (b.vehicleId === v.id) continue;
-      const hit = rayBox(pivot, back, b, length);
-      if (hit) length = Math.max(0, hit.t - 0.25);
+    const back = vec(Math.sin(me.yaw), 0, Math.cos(me.yaw));
+    // Flatten the boom under low ceilings instead of pushing into the cab.
+    for (const slope of [0.38, 0.16, 0.025]) {
+      const dir = back.clone().setY(slope).normalize();
+      let length = 7.6;
+      for (const b of world.colliders) {
+        if (b.vehicleId === v.id) continue;
+        const hit = rayBox(pivot, dir, b, length);
+        if (hit) length = Math.max(0, hit.t - 0.25);
+      }
+      if (length < 4 && slope > 0.025) continue;
+      cam.position.copy(pivot).addScaledVector(dir, length);
+      cam.rotation.set(-Math.atan2(cam.position.y - 1, length + 6), me.yaw, 0);
+      break;
     }
-    cam.position.copy(pivot).addScaledVector(back, length);
-    cam.rotation.set(-0.32, me.yaw, 0);
   }
 }

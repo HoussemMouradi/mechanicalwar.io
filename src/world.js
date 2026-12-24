@@ -75,6 +75,7 @@ export function buildWorld(scene, quality) {
       const kind = opts.kind || (c.glass ? 'glass' : 'metal');
       c.partId = parts.length;
       parts.push({ id: c.partId, x, y, z, hx, hy, hz, kind, hp: opts.hp ?? DURABILITY[kind] });
+      if (opts.supports) parts[c.partId].supports = opts.supports;
     }
     colliders.push(c);
     if (opts.radar !== false) radar.push({ x, z, hx, hz, tall: y + hy > 1.6, glass: !!c.glass, partId: c.partId });
@@ -218,7 +219,7 @@ export function buildWorld(scene, quality) {
       const base = solid(x, 0, z, len, 0.95, 0.3, M.drywall);
       trim(M.baseboard, x, 0.05, z + inward * 0.16, len, 0.1, 0.03, base);
       solid(x, 0.93, z + inward * 0.2, len, 0.05, 0.22, stone, { radar: false, partId: base });
-      const header = solid(x, 2.75, z, len, WALL_H - 2.75, 0.3, M.drywall, { radar: false });
+      const header = solid(x, 2.75, z, len, WALL_H - 2.75, 0.3, M.drywall, { radar: false, supports: [base] });
       trim(M.frame, x, 3.35, z + inward * 0.147, len, 0.099, 0.12, header);
       trim(M.greyPlastic, x, 2.71, z + inward * 0.14, len, 0.08, 0.12, header);
       const partId = collider(x, 1.85, z, len / 2, 0.9, 0.08, { glass: true });
@@ -250,8 +251,8 @@ export function buildWorld(scene, quality) {
   const ceiling = M.ceiling.clone();
   ceiling.lightMap = TEX.bounce(true, xs, zs, W, D);
   ceiling.lightMapIntensity = 3.1;
-  buildAtrium(batch, M, ceiling, quality, collider);
-  hangingGarden(batch, M, collider);
+  const sides = buildAtrium(batch, M, ceiling, quality, collider);
+  hangingGarden(batch, M, collider, sides);
   const floorPatch = (x0, x1, z0, z1, mat) => deco(planeGeo(x1 - x0, z1 - z0, mat.userData.meters), floorFinish(mat), trs((x0 + x1) / 2, 0.004, (z0 + z1) / 2, -Math.PI / 2), false);
   floorPatch(-40, -28, -28, 28, M.concrete);
   floorPatch(28, 40, -28, 28, carpetBlue);
@@ -293,18 +294,20 @@ export function buildWorld(scene, quality) {
       const accent = edge < 0 ? M.orangeTrim : M.blueTrim;
       for (const z of bays) {
         const jamb = z + edge * 2.64;
-        trim(M.frame, s * 40, 1.7, jamb, 0.42, WALL_H, 0.28);
+        trim(M.frame, s * 40, 1.7, jamb, 0.42, WALL_H, 0.32);
         trim(s < 0 ? M.orangeTrim : M.blueTrim, s * 40, 1.8, jamb, 0.43, 2.9, 0.12);
         for (let i = 0; i < 5; i++) trim(M.lightPanel, s * 40, 0.44 + i * 0.24, jamb, 0.44, 0.06, 0.16);
       }
-      trim(M.frame, edge * 2.64, 1.7, s * 28, 0.28, WALL_H, 0.42);
+      trim(M.frame, edge * 2.64, 1.7, s * 28, 0.32, WALL_H, 0.42);
       trim(accent, edge * 2.64, 1.8, s * 28, 0.12, 2.9, 0.43);
     }
   }
 
-  const cityMat = M.city;
-  for (const [z, ry] of [[-70, 0], [70, Math.PI]]) deco(new THREE.PlaneGeometry(260, 65), cityMat, trs(0, -8, z, 0, ry), false);
-  for (const [x, ry] of [[-90, Math.PI / 2], [90, -Math.PI / 2]]) deco(new THREE.PlaneGeometry(200, 65), cityMat, trs(x, -8, 0, 0, ry), false);
+  // Wrap the skyline all the way to the zenith, with its horizon at eye level.
+  const dome = new THREE.SphereGeometry(220, 64, 32).scale(-1, 1, 1);
+  const uv = dome.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3, (uv.getY(i) - 0.5) * 1.4 + 0.31);
+  deco(dome, M.city, trs(0, 1.6, 0), false, null);
 
   // Mid-distance rooftops give the skyline depth when strafing by a window.
   for (const side of [-1, 1]) {

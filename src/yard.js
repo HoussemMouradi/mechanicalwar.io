@@ -200,8 +200,8 @@ export function buildYard({ M, solid, trim, deco, prop, trs }) {
       }
       brace(dx, -1.45, 19.5, 0, 24, 0.21);
       brace(dx, 1.45, 19.5, 0, 24, 0.21);
-      for (const tie of [-28, -13, 7]) brace(dx, tie, 19.5, 0, 24, 0.07, M.frame);
-      trim(M.frame, x, 13.7, z - s * (21 + 0.24 * edge), 0.06, 8.4, 0.06);
+      for (const tie of [-28, -13, 7]) brace(dx, tie, 19.5, 0, 24, 0.115, M.frame);
+      trim(M.frame, x, 13.7, z - s * (21 + 0.24 * edge), 0.12, 8.4, 0.12);
     }
     trim(M.frame, x, 17.8, z - s * 21, 1.98, 0.46, 1.1);
     trim(paint, x, 9.4, z - s * 21, 0.55, 0.84, 0.75);
@@ -233,13 +233,15 @@ export function buildYard({ M, solid, trim, deco, prop, trs }) {
     const cx = 65 * s;
     const header = s < 0 ? Y.fabrication : Y.dispatch;
     const accent = s < 0 ? M.orangeTrim : M.blueTrim;
+    const bearings = [];
     floor(M.concrete, cx, 0, 16.8, 16.8, 0.003);
 
     // Three loading gates per shed. The clerestory breaks independently
     // from the metal siding and the knee wall below it.
     function wallPanel(x, z, w, d) {
       solid(x, 0, z, w, 1.05, d, M.concrete, { kind: 'concrete' });
-      solid(x, 1.05, z, w, 3.35, d, Y.siding, { kind: 'metal', radar: false });
+      const id = solid(x, 1.05, z, w, 3.35, d, Y.siding, { kind: 'metal', radar: false });
+      bearings.push({ id, x, z });
       solid(x, 4.4, z, w, 1.4, d, Y.window, { kind: 'glass', glass: true, cast: false, radar: false });
     }
     for (const end of SIDES) {
@@ -248,7 +250,9 @@ export function buildYard({ M, solid, trim, deco, prop, trs }) {
       wallPanel(73 * s, 2 * end, 0.26, 4);
       for (const dx of SIDES) {
         wallPanel(cx + 5.995 * dx, 8 * end, 3.75, 0.26);
-        solid(cx + dx * 4, 0, 8 * end, 0.24, 5.8, 0.38, accent, { kind: 'metal' });
+        const x = cx + dx * 4, z = 8 * end;
+        const id = solid(x, 0, z, 0.24, 5.8, 0.38, accent, { kind: 'metal' });
+        bearings.push({ id, x, z });
       }
       solid(57 * s, 0, 4 * end, 0.38, 5.8, 0.24, accent, { kind: 'metal' });
       solid(cx, 4.4, 8 * end, 7.76, 1.4, 0.29, header, { kind: 'metal', radar: false });
@@ -264,7 +268,9 @@ export function buildYard({ M, solid, trim, deco, prop, trs }) {
     stencil(OIL, cx, 0, 5.8, 3.1, -0.47 * s);
     for (const dx of [-6.3, -2.1, 2.1, 6.3]) {
       for (const end of SIDES) {
-        solid(cx + dx, 5.8, 4.2 * end, 4.2, 0.3, 8.4, Y.roof, { kind: 'metal', radar: false });
+        const x = cx + dx;
+        const supports = bearings.filter(b => b.z * end > 0 && Math.abs(b.x - x) < 2.5).map(b => b.id);
+        solid(x, 5.8, 4.2 * end, 4.2, 0.3, 8.4, Y.roof, { kind: 'metal', radar: false, supports });
       }
     }
   }

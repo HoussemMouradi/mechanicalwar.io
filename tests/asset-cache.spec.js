@@ -306,3 +306,38 @@ test('RPG reload keeps the cuffs attached and tracks the replacement all the way
   expect(result.drift).toBeLessThan(1e-6);
   expect(result.reset).toBe(true);
 });
+
+test('knife cuts alternate, fingers flex and blast fragments expire without dismantling the rig', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.mw?.menu?.rig);
+  const state = await page.evaluate(async () => {
+    const THREE = await import('three');
+    const { Breakaway } = await import('/src/breakaway.js');
+    const { buildViewmodel } = await import('/src/weapons.js');
+    const { actionPose, remoteSlash } = await import('/src/motion.js');
+    const rig = window.mw.menu.rig;
+    rig.setWeapon('knife');
+    const weapon = rig.hold.children[0];
+    remoteSlash(rig, 0.63, 1);
+    const swing = weapon.quaternion.clone();
+    remoteSlash(rig, 0.63, -1);
+    const vm = buildViewmodel('knife', 0x112233);
+    const { digits } = vm.userData.arms[0].hand.userData;
+    actionPose(vm, 'knife', {}, 0, 0);
+    const relaxed = digits.slice();
+    actionPose(vm, 'knife', { slashT: 0.63, slashSide: 1 }, 0, 0.05);
+    const scene = new THREE.Scene(), fx = new Breakaway(scene, []);
+    const parent = rig.head.parent;
+    fx.explode(rig, rig.root.position);
+    const names = scene.children.map(group => group.name);
+    fx.update(0.05);
+    const finite = scene.children.every(group => group.position.toArray().every(Number.isFinite));
+    fx.update(5);
+    return { swing: swing.angleTo(weapon.quaternion), blur: vm.userData.weapon.userData.parts.blur.visible,
+      flex: digits.filter((value, i) => value !== relaxed[i]).length, names, finite,
+      intact: parent === rig.head.parent && weapon.parent === rig.hold, remaining: scene.children.length };
+  });
+  expect(state.swing).toBeGreaterThan(0.1);
+  expect(state.names).toEqual(expect.arrayContaining(['head', 'torso', 'armL', 'armR', 'legL', 'legR']));
+  expect(state).toMatchObject({ blur: true, flex: 5, finite: true, intact: true, remaining: 0 });
+});

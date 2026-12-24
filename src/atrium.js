@@ -36,8 +36,17 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
   const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3.6, 1.65) });
   const beam = (partId, mat, x, y, z, w, h, d, cast = true, rx = 0) =>
     batch.add(boxGeo(w, h, d, mat.userData.meters), mat, trs(x, y, z, rx), { cast, partId });
-  const section = (x, y, z, w, h, d, kind = 'concrete') =>
-    collider(x, y, z, w / 2, h / 2, d / 2, { radar: false, kind, glass: kind === 'glass' });
+  const section = (x, y, z, w, h, d, kind = 'concrete', supports) =>
+    collider(x, y, z, w / 2, h / 2, d / 2, { radar: false, kind, supports, glass: kind === 'glass' });
+
+  const columns = [], sides = [], ribs = [];
+  for (const [x, z] of [[-12, 0], [12, 0], [-24, -8], [24, 8]]) {
+    const column = collider(x, top / 2, z, 0.4, top / 2, 0.4, { kind: 'concrete', hp: 210 });
+    columns.push({ x, z, column });
+    beam(column, M.concrete, x, 4.97, z, 0.8, 3.21, 0.8);
+    beam(column, girder, x, 5.94, z, 1.08, 0.32, 1.08);
+    beam(column, amber, x, 3.63, z, 0.83, 0.115, 0.83);
+  }
 
   // Thin precast decks cap the side rooms. A hole exposes the real outdoors
   // through both the finished underside and the weathered concrete roof.
@@ -61,6 +70,7 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
     for (let x = -24; x <= 24; x += 6) {
       for (const z of [15.5, 20.5, 25.5]) soffit(x, s * z, 6, 5);
       const side = section(x, 5, s * Z, 6, 3.2, 0.24);
+      sides.push({ x, z: s * Z, side });
       beam(side, M.concrete, x, 5, s * Z, 6, 3.2, 0.24);
       for (const y of [3.42, 5.94]) {
         beam(side, girder, x, y, s * 12.82, 6, 0.21, 0.34);
@@ -74,7 +84,11 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
 
   for (let x = -24; x <= 24; x += 6) {
     for (const z of [-12, -4, 4, 12]) {
-      const rib = section(x, 6.3, z, 6, 0.6, 2, 'metal');
+      const supports = Math.abs(z) === 12
+        ? [sides.find(b => b.x === x && b.z * z > 0).side]
+        : columns.filter(b => Math.abs(b.x - x) <= 12 && Math.abs(b.z - z) <= 4).map(b => b.column);
+      const rib = section(x, 6.3, z, 6, 0.6, 2, 'metal', supports);
+      ribs.push({ x, z, rib });
       beam(rib, girder, x, 6.38, z, 6, 0.42, 2);
       for (let i = -4; i <= 4; i++) beam(rib, M.wood, x, 6.11, z + i * 0.22, 6, 0.21, 0.10, false);
       const rail = Math.abs(z) === 12 ? Math.sign(z) * 11.6 : Math.sign(z) * 4.1;
@@ -83,7 +97,8 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
       beam(rib, strip, x, 5.675, rail, 6, 0.022, 0.08, false);
     }
     for (const z of [-8, 0, 8]) {
-      const partId = section(x, top - 0.08, z, 6, 0.16, 6, 'glass');
+      const supports = ribs.filter(b => b.x === x && Math.abs(b.z - z) === 4).map(b => b.rib);
+      const partId = section(x, top - 0.08, z, 6, 0.16, 6, 'glass', supports);
       // Continuous sky across all 27 sections, including the exterior face.
       const pane = planeGeo(6, 6);
       const uv = pane.attributes.uv;
@@ -113,7 +128,8 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
   }
   for (let x = -X + 6; x < X; x += 6) {
     for (let z = -9.75; z < Z; z += 6.5) {
-      const truss = section(x, 5.52, z, 0.21, 1.08, 6.5, 'metal');
+      const supports = ribs.filter(b => Math.abs(b.x - x) === 3 && Math.abs(b.z - z) <= 3).map(b => b.rib);
+      const truss = section(x, 5.52, z, 0.21, 1.08, 6.5, 'metal', supports);
       for (const y of [5.06, 5.97]) beam(truss, girder, x, y, z, 0.21, 0.18, 6.5);
       for (let i = 0; i < 4; i++) {
         const at = z + (i - 1.5) * 1.625;
@@ -122,12 +138,7 @@ export function buildAtrium(batch, M, ceiling, quality, collider) {
       }
     }
   }
-  for (const [x, z] of [[-12, 0], [12, 0], [-24, -8], [24, 8]]) {
-    const column = collider(x, top / 2, z, 0.4, top / 2, 0.4, { kind: 'concrete', hp: 210 });
-    beam(column, M.concrete, x, 4.97, z, 0.8, 3.21, 0.8);
-    beam(column, girder, x, 5.94, z, 1.08, 0.32, 1.08);
-    beam(column, amber, x, 3.63, z, 0.83, 0.115, 0.83);
-  }
+  return sides;
 }
 
 
@@ -170,7 +181,7 @@ export function sunlight(pos) {
 
 // Long hanging planters break up the acoustic slats. A folded strip gives
 // each leaf a distinct tip, central rib and translucent-looking lighter side.
-export function hangingGarden(batch, M, collider) {
+export function hangingGarden(batch, M, collider, sides) {
   const lime = new THREE.MeshStandardMaterial({ color: 0x94b348, roughness: 0.58, side: THREE.DoubleSide });
   const green = new THREE.MeshStandardMaterial({ color: 0x4c8638, roughness: 0.72, side: THREE.DoubleSide });
   const moss = [M.leafDark, green, M.leaf, lime];
@@ -186,7 +197,8 @@ export function hangingGarden(batch, M, collider) {
   });
   for (const sign of [-1, 1]) for (const cx of [-21, -9, 9, 21]) {
     const cz = sign * 12.21;
-    const partId = collider(cx, 3.94, cz, 2.35, 0.145, 0.235, { radar: false, kind: 'metal', hp: 60 });
+    const supports = sides.filter(b => Math.abs(b.x - cx) === 3 && b.z * sign > 0).map(b => b.side);
+    const partId = collider(cx, 3.94, cz, 2.35, 0.145, 0.235, { radar: false, kind: 'metal', hp: 60, supports });
     const mount = { cast: false, partId };
     batch.add(boxGeo(4.7, 0.29, 0.47), M.frame, trs(cx, 3.94, cz), mount);
     batch.add(boxGeo(4.6, 0.027, 0.05), M.lightPanel, trs(cx, 3.82, cz - sign * 0.23), mount);

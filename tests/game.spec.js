@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { localRuntime } = require('./local-runtime');
+const { localRuntime, enterOffice } = require('./local-runtime');
 test.beforeEach(async ({ context }) => localRuntime(context));
 
 // A tiny in-browser PeerJS stand-in. Pages in the same browser context share a
@@ -97,23 +97,6 @@ async function mockPeer(page, { offline = false } = {}) {
   }));
 }
 
-async function enterOffice(page, { team = 1, char = 'manager', name = 'Tester' } = {}) {
-  await page.goto('/');
-  await page.fill('#name', name);
-  await page.click(`.team-card[data-team="${team}"]`);
-  await page.click(`.char-card[data-char="${char}"]`);
-  await page.click('#play');
-  await page.waitForFunction(() => window.mw.game?.ready === true, null, { timeout: 25000 });
-  await page.evaluate(() => {
-    const g = window.mw.game;
-    g.setPaused(false);
-    // These tests assert input, simulation, model transforms, network and HUD.
-    // The dedicated graphics suite submits full frames for every quality preset.
-    // Avoid tying real-time gameplay timers to a CI software GPU's frame time.
-    g.renderNow = g.render.bind(g);
-    g.render = () => {};
-  });
-}
 
 test('menu has one Play button, three departments and selectable characters', async ({ page }) => {
   const errors = collectErrors(page);
@@ -186,6 +169,31 @@ test('Play drops you straight into the single office room (offline fallback)', a
   await expect(page.locator('#scoreTop')).toContainText('AUTO');
   await expect(page.locator('#scoreTop')).toContainText('DJB');
   expect(errors.all || errors).toEqual([]);
+});
+
+test('a tap between frames fires once and the dozer camera fits under a low roof', async ({ page }) => {
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const result = await page.evaluate(() => {
+    const g = window.mw.game;
+    g.equip('secondary', true);
+    g.wep.drawT = 0;
+    const before = g.curItem().ammo;
+    g.touchAction('fire', true);
+    g.touchAction('fire', false);
+    g.updateWeapon(0.02);
+    const shots = before - g.curItem().ammo;
+    const v = [...g.district.vehicles.values()].find(v => v.kind === 'dozer');
+    g.me.vehicle = v.id;
+    g.me.pos.set(v.x, 0, v.z);
+    g.me.yaw = v.yaw;
+    g.world.colliders.push({ x: v.x, z: v.z, y: 3.52, hx: 9, hy: 0.12, hz: 9 });
+    g.updateCamera(1);
+    return { shots, height: g.camera.position.y, distance: Math.abs(g.camera.position.x - v.x) };
+  });
+  expect(result.shots).toBe(1);
+  expect(result.height).toBeLessThan(3.4);
+  expect(result.distance).toBeGreaterThan(5);
 });
 
 test('you can land on top of a desk', async ({ page }) => {
@@ -264,12 +272,6 @@ test('two tabs share the one room: first hosts, second joins and can shoot', asy
     const r = [...window.mw.game.remotes.values()][0];
     return Math.abs(r.rz + 6) < 0.3;
   })).toBe(true);
-  console.log(await b.evaluate(() => {
-    const g = window.mw.game, o = g.camera.position.clone(), d = g.forward();
-    const wall = g.castWorld(o, d, 100), r = [...g.remotes.values()][0];
-    const t = g.castPlayers(o, d, wall.dist);
-    return JSON.stringify({ o, d, wall: wall.dist, t: t && t.t, r: [r.rx, r.ry, r.rz, r.alive, r.team], me: g.me.team, head: r.rig.head.getWorldPosition(o.clone()) });
-  }));
   // The host only accepts primary-weapon hits for guns it granted, so shoot with the spawn Glock.
   await b.evaluate(async () => {
     const g = window.mw.game;
@@ -307,30 +309,28 @@ test('206 Plus showroom, flight, hand exchange and return are shared by both pla
   await expect.poll(() => a.evaluate(() => [...window.mw.game.host.players.values()].find(p => p.team === 2)?.z)).toBeCloseTo(2);
   await b.keyboard.press('KeyE');
   await expect.poll(() => b.evaluate(() => window.mw.game.curType())).toBe('plus');
-  await b.evaluate(() => {
+  const hands = await b.evaluate(() => {
     const g = window.mw.game;
     g.me.pitch = 0; g.updateCamera(1); g.wep.drawT = 0;
     g.fire(); g.startReload(); g.updateWeapon(1.44); g.updateViewmodel(1 / 60);
-  });
-  await expect.poll(() => a.evaluate(() => window.mw.game.cars.size)).toBe(1);
-  await expect.poll(() => b.evaluate(() => window.mw.game.cars.size)).toBe(1);
-  const hands = await b.evaluate(() => {
-    const g = window.mw.game, parts = g.vm.userData.weapon.userData.parts;
+    const parts = g.vm.userData.weapon.userData.parts;
     const swapped = parts.spare.visible && !parts.mag.visible && parts.leftHand.position.distanceTo(parts.leftHand.userData.base) > 0.05;
     g.updateWeapon(2.4); g.updateViewmodel(1 / 60);
     return [swapped, parts.mag.visible, parts.spare.visible, g.curItem().ammo, g.curItem().res];
   });
   expect(hands).toEqual([true, true, false, 1, 0]);
+  await expect.poll(() => a.evaluate(() => window.mw.game.cars.size)).toBe(1);
+  await expect.poll(() => b.evaluate(() => window.mw.game.cars.size)).toBe(1);
   await a.evaluate(() => {
     const g = window.mw.game;
     for (let i = 0; i < 15; i++) g.host.tick(0.05);
-    g.renderNow();
   });
   await expect.poll(() => b.evaluate(() => [window.mw.game.cars.size, window.mw.game.me.kills])).toEqual([0, 1]);
   await b.evaluate(() => window.mw.game.dropCurrent());
   await expect.poll(() => a.evaluate(() => !!window.mw.game.host.showroom)).toBe(true);
   await a.evaluate(() => window.mw.game.host.simulateCars(45));
   await expect.poll(() => b.evaluate(() => window.mw.game.world.prizeAvailable)).toBe(true);
+  await a.evaluate(() => window.mw.game.renderNow());
   expect([...hostErrors, ...guestErrors]).toEqual([]);
 });
 
@@ -369,6 +369,7 @@ test('workstations, chairs, discs, monitors and both types of plants can be aime
       host.simulateProps(0.05);
       if (type === 'disc' && flight.ry === angle) throw Error('Disc did not spin');
       for (let j = 0; j < 380 && flight.state === 'fly'; j++) host.simulateProps(1 / 60);
+      host.demolition.step(0);
       const cover = g.world.colliders.filter(b => b.propId === o.id);
       report.push({ type, arms, charge, falling, state: o.state, moved: Math.hypot(o.x-x, o.z-z) > 1,
         solid: cover.length === (PROPS[type].solid ? 1 : 0) && (!cover.length || cover[0].z === o.z) });
@@ -387,7 +388,7 @@ test('workstations, chairs, discs, monitors and both types of plants can be aime
   });
   for (const r of records) expect(r).toMatchObject({
     arms: ['disc', 'succulent'].includes(r.type) ? 1 : 2, charge: 1, falling: r.type === 'desk',
-    state: 'rest', moved: true, solid: true,
+    state: ['succulent', 'monitor', 'plant'].includes(r.type) ? 'broken' : 'rest', moved: true, solid: true,
   });
   expect(errors).toEqual([]);
 });

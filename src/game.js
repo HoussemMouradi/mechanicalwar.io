@@ -359,7 +359,7 @@ export class Game {
       mousedown: e => {
         if (document.pointerLockElement !== canvas) return;
         audio.ensure();
-        if (e.button === 0) { this.mouse.left = true; this.wep.fired = false; }
+        if (e.button === 0) this.pressFire();
         if (e.button === 2 && !this.me.vehicle) { this.mouse.right = true; this.toggleScope(); }
       },
       mouseup: e => {
@@ -410,7 +410,7 @@ export class Game {
     audio.ensure();
     const K = this.keys;
     if (act === 'fire') {
-      if (on) { this.mouse.left = true; this.wep.fired = false; return; }
+      if (on) return this.pressFire();
       this.releaseFire();
     } else if (act === 'jump') {
       if (on) K.add('Space'); else K.delete('Space');
@@ -441,8 +441,14 @@ export class Game {
     } catch { plain(); }
   }
 
-  releaseFire() {
+  pressFire() {
     // A quick tap can start and finish between two rendered frames.
+    this.mouse.left = true;
+    this.wep.fired = false;
+    if (this.ready && !this.paused && this.me.alive && !this.me.vehicle && this.me.slot !== 'prop') this.tryFire();
+  }
+
+  releaseFire() {
     const pressed = this.mouse.left;
     this.mouse.left = false;
     if (pressed && !this.paused && this.me.alive && this.me.slot === 'prop') this.throwProp(this.wep.charge);
@@ -1223,7 +1229,12 @@ export class Game {
         if (!r) break;
         r.lastFired = now();
         const origin = new THREE.Vector3(...msg.o);
-        if (msg.w === 'knife') { audio.knife(origin); break; }
+        if (msg.w === 'knife') {
+          r.slashT = 1;
+          r.slashSide = -(r.slashSide || 1);
+          audio.knife(origin);
+          break;
+        }
         audio.shot(msg.w, origin);
         const muzzle = r.rig.muzzle ? r.rig.muzzle.getWorldPosition(v3()) : origin;
         if (WEAPONS[msg.w]?.melee) break;
@@ -1600,9 +1611,13 @@ export class Game {
       }
       return;
     }
-    const w = WEAPONS[this.curType()];
+    if (this.mouse.left) this.tryFire();
+  }
+
+  tryFire() {
+    const wp = this.wep, w = WEAPONS[this.curType()];
     if (!w || wp.drawT > 0 || wp.reloadT > 0 || wp.cd > 0) return;
-    if (this.mouse.left && (w.auto || !wp.fired)) this.fire();
+    if (w.auto || !wp.fired) this.fire();
   }
 
   updateRemotes(dt, t) {
@@ -1618,7 +1633,8 @@ export class Game {
       r.rig.root.rotation.y = r.ryaw;
       if (r.propId && this.props.get(r.propId)) { const p = this.props.get(r.propId); r.rig.setProp(p.type, p.variant); }
       else r.rig.setWeapon(WEAPONS[r.w] ? r.w : 'glock');
-      r.rig.update(dt, { armor: r.armor, helmet: r.helmet, speed: r.mv, crouch: r.crouch, pitch: r.pitch, alive: r.alive, onGround: r.onGround });
+      r.slashT = Math.max(0, (r.slashT || 0) - dt * 3.2);
+      r.rig.update(dt, { slashT: r.slashT, slashSide: r.slashSide, armor: r.armor, helmet: r.helmet, speed: r.mv, crouch: r.crouch, pitch: r.pitch, alive: r.alive, onGround: r.onGround });
       const fire = Math.max(0, 1 - (t - (r.lastFired || -Infinity)) / 165);
       if (r.reload || fire || r.movingHands) remotePose(r.rig, r.reload || 0, fire);
       r.movingHands = !!(r.reload || fire);

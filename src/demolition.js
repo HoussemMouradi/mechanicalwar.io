@@ -9,7 +9,7 @@ for (const side of [-1, 1]) {
     id: kind + side, kind, x: side * 47, z: (i - 1) * 18, yaw: side * Math.PI / 2,
   }));
   for (const end of [-1, 1]) {
-    for (const [x, z] of [[57, 13], [26, 36]]) tankSpots.push({ id: 'tank' + tankSpots.length, x: side * x, z: end * z });
+    for (const [x, z] of [[57, 13], [61, 13], [26, 36]]) tankSpots.push({ id: 'tank' + tankSpots.length, x: side * x, z: end * z });
   }
 }
 
@@ -23,16 +23,40 @@ function distance([x, y, z], b) {
   return Math.hypot(Math.max(0, Math.abs(b.x - x) - b.hx), Math.max(0, Math.abs(b.y - y) - b.hy), Math.max(0, Math.abs(b.z - z) - b.hz));
 }
 
+// A stacked section needs at least one intact bearing surface. Door lintels
+// span their jambs, and the frame (not the glass) carries the window header.
+function supports(lower, upper) {
+  const bottom = upper.y - upper.hy;
+  if (bottom < 0.01 || lower.y >= upper.y) return false;
+  const x = lower.hx + upper.hx - Math.abs(lower.x - upper.x);
+  const z = lower.hz + upper.hz - Math.abs(lower.z - upper.z);
+  if (x < -0.01 || z < -0.01) return false;
+  const top = lower.y + lower.hy;
+  if (Math.abs(bottom - top) < 0.01 && x > 0.01 && z > 0.01) return lower.kind !== 'glass';
+  return Math.abs(top - upper.y - upper.hy) < 0.01 && Math.min(upper.hx, upper.hz) < 0.2 &&
+    lower.y - lower.hy < 0.01 && Math.max(x, z) > 0.05;
+}
+
 export class Demolition {
   constructor(host) {
     this.host = host;
     this.parts = host.world.parts || [];
+    this.above = this.parts.map(() => []);
+    this.below = this.parts.map(part => {
+      const ids = part.supports ?? this.parts.filter(lower => supports(lower, part)).map(lower => lower.id);
+      for (const id of ids) this.above[id].push(part.id);
+      return ids;
+    });
     this.damage = new Map();
     this.broken = new Map();
     this.replacements = new Map();
     this.original = new Map([...host.props].map(([id, prop]) => [id, { ...prop }]));
     this.elapsed = 0;
     this.changes = [];
+  }
+
+  unsupported(id) {
+    return this.below[id].length && this.below[id].every(base => this.broken.has(base));
   }
 
   hit(box, damage, attacker, origin) {
@@ -57,6 +81,9 @@ export class Demolition {
       this.host.releaseStack(prop, attacker?.id);
     }
     this.changes.push([key, origin]);
+    if (part) for (const id of this.above[partId]) {
+      if (this.unsupported(id)) this.hit({ partId: id }, this.parts[id].hp, attacker, origin);
+    }
     return true;
   }
 
@@ -112,14 +139,16 @@ export class Demolition {
     for (const p of this.host.players.values()) {
       if (p.alive && distance([p.x, p.y + 0.9, p.z], b) < 0.95) return true;
     }
-    return this.host.world.colliders.some(c => c.vehicleId && Math.abs(c.x - b.x) < c.hx + b.hx &&
-      Math.abs(c.y - b.y) < c.hy + b.hy && Math.abs(c.z - b.z) < c.hz + b.hz);
+    for (const v of this.host.driving.vehicles.values()) {
+      if (v.height > b.y - b.hy && Math.abs(v.x - b.x) < v.ax + b.hx && Math.abs(v.z - b.z) < v.az + b.hz) return true;
+    }
+    return false;
   }
 
   step(dt) {
     this.elapsed += dt;
     for (const [id, deadline] of this.broken) {
-      if (deadline > this.elapsed || this.occupied(this.parts[id])) continue;
+      if (deadline > this.elapsed || this.unsupported(id) || this.occupied(this.parts[id])) continue;
       this.broken.delete(id);
       this.changes.push([id, null]);
     }

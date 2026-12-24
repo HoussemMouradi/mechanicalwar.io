@@ -271,6 +271,10 @@ test('real LAN WebSockets connect isolated browsers and re-elect a host without 
       const page = await browser.newPage({ viewport: { width: 800, height: 500 } });
       players.push(page);
       page.on('pageerror', e => errors.push(e.message));
+      page.on('response', response => {
+        const { pathname } = new URL(response.url());
+        if (pathname.startsWith('/assets/yard/') && !response.ok()) errors.push(pathname);
+      });
       page.on('request', req => {
         if (new URL(req.url()).origin !== new URL(link).origin) errors.push(req.url());
       });
@@ -476,4 +480,68 @@ test('a dozer plows through live cover; wrecks eject drivers and return after tw
   expect(v.health).toBe(0);
   host.driving.step(0.1);
   expect(v.health).toBe(1);
+});
+
+test('an unsupported roof collapses through multiple levels and waits for a clear foundation', () => {
+  const { host, a } = fixture();
+  const base = { kind: 'concrete', hp: 100, x: 6, y: 1, z: 6, hx: 1, hy: 1, hz: 1 };
+  host.world.parts = [
+    { ...base, id: 0 }, { ...base, id: 1, x: 10 },
+    { ...base, id: 2, x: 8, y: 3, hx: 3 },
+    { ...base, id: 3, x: 8, y: 5, kind: 'glass', supports: [2] },
+  ];
+  host.seed();
+  const d = host.demolition;
+  d.hit({ partId: 0 }, 110, a, [6, 1, 6]);
+  expect(host.welcome(a).broken).toEqual([0]);
+  d.hit({ partId: 1 }, 110, a, [10, 1, 6]);
+  expect(host.welcome(a).broken).toEqual([0, 1, 2, 3]);
+  Object.assign(a, { x: 6, z: 6 });
+  const car = host.driving.vehicles.get('garage');
+  Object.assign(car, { x: 10, z: 6 });
+  d.step(120);
+  expect(host.welcome(a).broken).toEqual([0, 1, 2, 3]);
+  car.z = 14;
+  d.step(0.05);
+  expect(host.welcome(a).broken).toEqual([0]);
+  a.z = 0;
+  d.step(0.05);
+  expect(host.welcome(a).broken).toEqual([]);
+});
+
+test('a stationary loader can break a panel with its raised bucket', () => {
+  const { host, a } = fixture();
+  Object.assign(host.world.bounds, { minX: -76, maxX: 76, minZ: -56, maxZ: 56 });
+  const panel = { id: 0, partId: 0, kind: 'metal', hp: 110, x: -44, y: 1.8, z: -18, hx: 0.08, hy: 0.2, hz: 1 };
+  host.world.parts = [panel];
+  host.world.colliders.push(panel);
+  host.seed();
+  const v = host.driving.vehicles.get('loader-1');
+  Object.assign(a, { x: v.x, z: v.z + 2 });
+  host.handle(a.id, { type: 'enter', id: v.id });
+  host.tick(0.1);
+  expect(host.welcome(a).broken).toEqual([]);
+  for (let i = 0; i < 10; i++) {
+    host.handle(a.id, { type: 'st', controls: { tool: true } });
+    host.tick(0.05);
+  }
+  expect(v.x).toBe(-47);
+  expect(host.welcome(a).broken).toEqual([0]);
+});
+
+test('a tank blast ignites its neighbor and both return on separate timers', () => {
+  const { host, a, messages } = fixture();
+  const [first, second] = host.fuel.state().tanks;
+  for (const t of [first, second]) host.world.colliders.push({ tankId: t.id, x: t.x, y: 0.9, z: t.z, hx: 0.48, hy: 0.9, hz: 0.48 });
+  host.fuel.hit(first.id, 240, a);
+  host.fuel.step(0.4);
+  expect(host.fuel.tanks.has(first.id)).toBe(false);
+  expect(host.fuel.tanks.get(second.id).burning).toBe(true);
+  host.fuel.step(3);
+  expect(messages.filter(m => m.type === 'blast' && m.kind === 'tank')).toHaveLength(2);
+  host.fuel.step(117);
+  expect(host.fuel.tanks.get(first.id).burning).toBe(false);
+  expect(host.fuel.tanks.has(second.id)).toBe(false);
+  host.fuel.step(3);
+  expect(host.fuel.tanks.get(second.id).burning).toBe(false);
 });
