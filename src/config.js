@@ -1,8 +1,8 @@
-export const VERSION = 'mw-office-v8';
+export const VERSION = 'mw-office-v9';
 
 // Everyone lands in the same room: there is no room selection any more.
-// v8 synchronizes demolished cover, drivable vehicles and fire.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v8';
+// v9 adds deformed cover, directional impacts and vehicle knockback.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v9';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;

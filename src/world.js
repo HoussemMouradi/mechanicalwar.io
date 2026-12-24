@@ -1,3 +1,4 @@
+import { DENT_TRAVEL, propBox } from './demolition.js';
 import { buildYard } from './yard.js';
 import * as THREE from 'three';
 import { buildAtrium, hangingGarden, polishAisle, HALL } from './atrium.js';
@@ -118,6 +119,10 @@ export function buildWorld(scene, quality) {
       else if ([M.drywall, M.concrete, stone, M.accentWall].includes(mat)) kind = 'concrete';
       else if ([M.wood, M.darkWood, cardboard, M.fabric, M.leather].includes(mat)) kind = 'wood';
       partId = collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, { kind, ...opts });
+    }
+    if (partId != null && opts.partId == null) {
+      parts[partId].finish = mat;
+      if (opts.container) parts[partId].container = true;
     }
     batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false, partId });
     if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0, partId);
@@ -918,22 +923,30 @@ export function buildWorld(scene, quality) {
   // Resting furniture is solid. Nothing invisible stays behind when lifted.
   const fixed = colliders.slice(), footprints = radar.slice();
   let activeCount = colliders.length, broken = new Set();
-  function setBroken(ids) {
+  function setBroken(ids, dents = new Map()) {
     const next = new Set();
     for (const id of ids) if (Number.isInteger(id) && parts[id]) next.add(id);
+    // A dent replaces the batched shell, but its remaining volume is still cover.
+    const hidden = new Set([...next, ...dents.keys()]);
     const changed = [];
-    for (const id of next) if (!broken.has(id)) changed.push(id);
-    for (const id of broken) if (!next.has(id)) changed.push(id);
-    if (!changed.length) return false;
-    broken = next;
-    batch.updateParts(changed, broken);
+    for (const id of hidden) if (!broken.has(id)) changed.push(id);
+    for (const id of broken) if (!hidden.has(id)) changed.push(id);
+    broken = hidden;
+    batch.updateParts(changed, hidden);
+    function remaining(box) {
+      const dent = dents.get(box.partId);
+      if (!dent) return box;
+      const { axis, sign, amount } = dent, half = 'h' + axis;
+      const shift = box[half] * amount * DENT_TRAVEL;
+      return { ...box, [axis]: box[axis] - sign * shift, [half]: box[half] - shift };
+    }
     for (const { light, intensity, partId } of fixtures) light.intensity = broken.has(partId) ? 0 : intensity;
     const dynamic = colliders.slice(activeCount);
     colliders.length = radar.length = 0;
-    for (const c of fixed) if (!broken.has(c.partId)) colliders.push(c);
+    for (const c of fixed) if (!next.has(c.partId)) colliders.push(remaining(c));
     activeCount = colliders.length;
     colliders.push(...dynamic);
-    for (const r of footprints) if (!broken.has(r.partId)) radar.push(r);
+    for (const r of footprints) if (!next.has(r.partId)) radar.push(remaining(r));
     return true;
   }
   function syncFurniture(props, extra = []) {
@@ -941,9 +954,11 @@ export function buildWorld(scene, quality) {
     for (const p of props.values()) {
       const { half, solid } = PROPS[p.type];
       if (!solid || p.state !== 'rest') continue;
-      const chair = p.type === 'chair';
-      colliders.push({ x: p.x, y: p.y - half[1] + solid / 2, z: p.z, propId: p.id,
-        hx: chair ? 0.27 : half[0], hy: solid / 2, hz: chair ? 0.27 : half[2] });
+      const box = propBox(p);
+      if (p.type === 'chair') box.hx = box.hz = 0.27;
+      box.hy = solid / 2;
+      box.y = p.y - half[1] + box.hy;
+      colliders.push(box);
     }
     colliders.push(...extra);
   }

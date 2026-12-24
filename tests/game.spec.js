@@ -472,7 +472,7 @@ test('failed joins require an explicit retry or solo practice', async ({ page })
   expect(await page.evaluate(() => !!(mw.game.ready || mw.game.host))).toBe(false);
   await page.evaluate(() => { window.Peer = window.workingPeer; });
   await page.click('#retryOnline');
-  await expect(page.locator('#netBadge')).toHaveText('V8 · HOST · 1/16', { timeout: 15000 });
+  await expect(page.locator('#netBadge')).toHaveText('V9 · HOST · 1/16', { timeout: 15000 });
   await expect(page.locator('#networkIssue')).toBeHidden();
 });
 
@@ -515,4 +515,73 @@ test('late join sees the same breach, missing chair, driver, fire and timed repa
     await expect.poll(async () => (await state(page)).slice(0, 5)).toEqual([false, true, true, true, null]);
   }
   expect(errors.flat()).toEqual([]);
+});
+
+test('freight buckles, loses cover and drops its stack, furniture separates and settles', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = collectErrors(page);
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const state = await page.evaluate(() => {
+    const g = window.mw.game, d = g.district, h = g.host;
+    const a = h.players.get(g.me.id);
+    const base = g.world.parts.find(b => b.container && b.x === 14 && b.z === 34 && b.y < 2);
+    const top = g.world.parts.find(b => b.supports?.includes(base.id));
+    const collider = () => g.world.colliders.find(b => b.partId === base.id);
+    const origin = [14, 1, 38];
+    g.camera.position.set(...origin);
+    h.demolition.hit(collider(), base.hp * 0.6, a, origin);
+    h.demolition.step(0);
+    d.crumple.update(0.3);
+    const first = d.crumple.shells.get(base.id);
+    const mesh = first.mesh;
+    mesh.geometry.computeBoundingBox();
+    const width = collider().hz;
+    const face = mesh.geometry.boundingBox.max.z;
+    const radar = g.world.radar.find(b => b.partId === base.id);
+    const snapshot = structuredClone(h.mapState());
+    d.reset(snapshot);
+    const restored = d.crumple.shells.get(base.id).compression;
+    h.demolition.hit(collider(), base.hp, a, origin);
+    h.demolition.step(0);
+    const upper = d.crumple.shells.get(top.id);
+    d.crumple.update(0.1);
+    const falling = upper.mesh.position.y;
+    for (let i = 0; i < 60; i++) d.crumple.update(1 / 60);
+    upper.mesh.geometry.computeBoundingBox();
+    const folded = upper.mesh.geometry.boundingBox.max.y;
+    const blocked = !!collider();
+    const desk = [...h.props.values()].find(p => p.type === 'desk');
+    const chair = [...h.props.values()].find(p => p.type === 'chair');
+    for (const p of [desk, chair]) {
+      g.camera.position.set(p.x, 1, p.z);
+      h.demolition.hit({ propId: p.id }, 200, a, [p.x - 1, 1, p.z], [5, 2, 0]);
+      h.demolition.step(0);
+    }
+    const pieces = d.rubble.pieces;
+    const joints = pieces.map(p => p.mesh.name);
+    const start = pieces[0].body.position.clone();
+    for (let i = 0; i < 120; i++) d.rubble.update(1 / 60);
+    const moved = pieces[0].body.position.distanceTo(start);
+    const finite = pieces.every(({ mesh }) => mesh.position.toArray().every(Number.isFinite) && mesh.position.y > -0.1);
+    d.rubble.update(15);
+    h.demolition.step(120);
+    return { width, original: base.hz, face, radar: radar.hz, restored, falling, folded, blocked,
+      joints, moved, finite, bodies: d.rubble.world.bodies.length, shells: d.crumple.shells.size, repaired: collider()?.hz };
+  });
+  expect(state.width).toBeLessThan(state.original);
+  expect(state.radar).toBe(state.width);
+  expect(state.face).toBeCloseTo(state.width * 2 - state.original);
+  expect(state.restored).toBeCloseTo(0.6);
+  expect(state.falling).toBeGreaterThan(1);
+  expect(state.falling).toBeLessThan(2.6);
+  expect(state.folded).toBeLessThan(0.25);
+  expect(state.blocked).toBe(false);
+  expect(state.joints).toEqual(expect.arrayContaining(['worktop', 'drawers', 'left-leg', 'seat', 'back', 'base']));
+  expect(state.moved).toBeGreaterThan(0.1);
+  expect(state.finite).toBe(true);
+  expect(state.bodies).toBe(1); // The ground plane.
+  expect(state.shells).toBe(0);
+  expect(state.repaired).toBe(state.original);
+  expect(errors).toEqual([]);
 });

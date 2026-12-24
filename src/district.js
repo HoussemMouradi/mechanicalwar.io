@@ -5,13 +5,12 @@ import { CharacterRig } from './characters.js';
 import { buildVehicle, animateVehicle, disposeVehicle } from './fleet.js';
 import { buildTank, disposeTank } from './tanks.js';
 import { clearSegment } from './survival.js';
+import { footprint } from './driving.js';
+import { Crumple } from './crumple.js';
+import { Rubble } from './rubble.js';
 import { propBox } from './demolition.js';
 
-const specs = {
-  car: ['Hatchback', 1.86, 1.5, 4.3],
-  dozer: ['Bulldozer', 2.8, 2.85, 5.2],
-  loader: ['Wheel loader', 2.6, 2.9, 5.6],
-};
+const names = { car: 'Hatchback', dozer: 'Bulldozer', loader: 'Wheel loader' };
 const vec = (x, y, z) => new THREE.Vector3(x, y, z);
 
 export class District {
@@ -21,6 +20,9 @@ export class District {
     this.tanks = new Map();
     this.burning = new Map();
     this.broken = new Set();
+    this.dents = new Map();
+    this.crumple = new Crumple(game.world);
+    this.rubble = new Rubble(game.scene, game.world.colliders);
     this.breakaway = new Breakaway(game.scene, game.world.colliders);
     this.extra = [];
     game.fx.colliders = game.world.colliders;
@@ -28,7 +30,10 @@ export class District {
 
   get ride() { return this.vehicles.get(this.game.me.vehicle); }
 
-  reset({ broken = [], district } = {}) {
+  reset({ broken = [], dents = [], district } = {}) {
+    this.rubble.clear();
+    this.dents = new Map(dents);
+    this.crumple.sync(this.dents, true);
     this.breakaway.clear();
     this.game.fx.clear();
     audio.stopLoops();
@@ -38,14 +43,21 @@ export class District {
   }
 
   applyCover() {
-    this.game.world.setBroken([...this.broken]);
+    this.game.world.setBroken(this.broken, this.dents);
     this.game.hud.buildRadarImage();
   }
 
-  demolish(changes) {
+  demolish(changes, dents = []) {
     const { world, props, propInstances, fx, camera } = this.game;
-    let cover = false, furniture = false;
-    for (const [id, source, spawn] of changes) {
+    let cover = dents.length > 0, furniture = false;
+    for (const [id, dent] of dents) {
+      if (dent) {
+        fx.clearDecals(world.parts[id]);
+        this.dents.set(id, dent);
+      } else this.dents.delete(id);
+    }
+    if (dents.length) this.crumple.sync(this.dents);
+    for (const [id, source, spawn, impulse] of changes) {
       const p = props.get(id);
       if (p) {
         furniture = true;
@@ -61,10 +73,14 @@ export class District {
       }
       if (!source) continue;
       const b = p ? propBox(p) : world.parts[id];
+      if (!b.container) fx.clearDecals(b);
       const pos = vec(b.x, b.y, b.z);
       if (camera.position.distanceToSquared(pos) > 2500) continue;
-      fx.fracture(pos, vec(2 * b.hx, 2 * b.hy, 2 * b.hz), b.kind || 'prop', vec(...source));
-      audio.fracture(pos, b.kind || 'prop');
+      const origin = vec(...source);
+      const kind = p?.type === 'desk' ? 'wood' : p?.type === 'monitor' ? 'glass' : b.kind || 'prop';
+      if (camera.position.distanceToSquared(pos) < 900) this.rubble.break(b, p, origin, impulse);
+      fx.fracture(pos, vec(2 * b.hx, 2 * b.hy, 2 * b.hz), kind, origin);
+      audio.fracture(pos, kind);
     }
     if (cover) this.applyCover();
     if (furniture) propInstances.syncContacts(props);
@@ -90,7 +106,7 @@ export class District {
     for (const state of fleet) {
       const { id, kind, x, z, yaw, driver } = state;
       let v = this.vehicles.get(id);
-      const [name, width, height, length] = specs[kind];
+      const name = names[kind];
       if (!v) {
         const mesh = buildVehicle(kind);
         mesh.position.set(x, 0, z);
@@ -106,9 +122,10 @@ export class District {
       if (driver === me.id) me.vehicle = id;
       else if (remotes.has(driver)) remotes.get(driver).vehicle = id;
       if (!driver && Math.abs(v.speed) < 0.1) audio.stopEngine(id);
-      const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-      this.extra.push({ vehicleId: id, x, z, y: height / 2, hy: height / 2,
-        hx: (width * c + length * s) / 2, hz: (length * c + width * s) / 2 });
+      const hull = footprint(state);
+      v.height = hull.height;
+      this.extra.push({ vehicleId: id, x, z, y: hull.height / 2, hy: hull.height / 2,
+        hx: hull.ax, hz: hull.az, hull });
     }
     if (me.vehicle !== previous) {
       me.vel.set(0, 0, 0);
@@ -183,6 +200,8 @@ export class District {
   }
 
   update(dt) {
+    this.crumple.update(dt);
+    this.rubble.update(dt);
     this.breakaway.update(dt);
     for (const [id, { pos, radius }] of this.burning) audio.burning(id, pos, radius);
     const { me } = this.game;
@@ -202,7 +221,7 @@ export class District {
 
   camera(cam, rayBox) {
     const { me, world } = this.game, v = this.ride;
-    const height = specs[v.kind][2];
+    const { height } = v;
     const pivot = me.pos.clone().setY(height + 0.1);
     const back = vec(Math.sin(me.yaw), 0, Math.cos(me.yaw));
     // Flatten the boom under low ceilings instead of pushing into the cab.

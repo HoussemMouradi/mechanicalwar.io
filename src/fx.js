@@ -291,9 +291,10 @@ export class Effects {
     scene.add(this.flashLight);
     this.flashT = 0;
     this.blasts = [];
+    this.dust = [];
     this.fires = new Map();
     const texture = plumeTexture();
-    this.smoke = new Particles(scene, texture, MAX_BLASTS * 10 + MAX_FIRES * 7, false);
+    this.smoke = new Particles(scene, texture, MAX_BLASTS * 10 + MAX_FIRES * 7 + 48, false);
     // At most 55 flash, flame and spark instances per blast, 34 per pool,
     // plus a halo for each glowing piece of sheet metal.
     this.light = new Particles(scene, texture, MAX_BLASTS * 55 + MAX_FIRES * 34 + 48, true);
@@ -425,8 +426,23 @@ export class Effects {
     });
   }
 
+  clearDecals(box) {
+    for (let i = this.decals.length - 1; i >= 0; i--) {
+      const { x, y, z } = this.decals[i].position;
+      if (Math.abs(x - box.x) > box.hx + 0.02 || Math.abs(y - box.y) > box.hy + 0.02 ||
+          Math.abs(z - box.z) > box.hz + 0.02) continue;
+      this.scene.remove(this.decals[i]);
+      this.decals.splice(i, 1);
+    }
+  }
+
   fracture(pos, size, kind, origin) {
     this.debris.fracture(pos, size, kind, origin);
+    if (kind === 'glass' || size.length() < 0.9) return;
+    // Start a low dust front along the footprint. Reuse the blast particle
+    // batch so a chain collapse does not add a draw call for every panel.
+    if (this.dust.length === 8) this.dust.shift();
+    this.dust.push({ pos, size, phase: Math.random() * TAU, age: 0 });
   }
 
   burn(id, pos, radius) {
@@ -517,6 +533,19 @@ export class Effects {
       this.flashLight.intensity = 0;
       this.flashLight.distance = 9;
     }
+    for (let i = this.dust.length - 1; i >= 0; i--) {
+      const cloud = this.dust[i], { pos, size, phase } = cloud;
+      cloud.age += dt;
+      const t = cloud.age / 1.35;
+      if (t >= 1) { this.dust.splice(i, 1); continue; }
+      const radius = Math.min(1.6, size.length() * 0.44) * (0.5 + t);
+      for (let j = 0; j < 6; j++) {
+        const angle = phase + j * TAU / 6;
+        scratch.set(pos.x + Math.cos(angle) * (size.x * 0.42 + t),
+          pos.y - size.y * 0.48 + t * (0.48 + j * 0.09), pos.z + Math.sin(angle) * (size.z * 0.42 + t));
+        this.smoke.draw(scratch, CLOUD, radius * 1.5, radius, angle + t, 0.54, 0.46, 0.37, 0.46 * (1 - t) ** 2);
+      }
+    }
     this.smoke.flush();
     this.light.flush();
     for (let i = this.items.length - 1; i >= 0; i--) {
@@ -537,7 +566,7 @@ export class Effects {
   }
 
   clear() {
-    this.blasts.length = 0;
+    this.blasts.length = this.dust.length = 0;
     this.fires.clear();
     this.debris.clear();
     this.smoke.flush();

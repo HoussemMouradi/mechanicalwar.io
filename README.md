@@ -8,6 +8,16 @@ The fight now extends through the office gates into a 152 × 112 m industrial ya
 
 Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and throws loose items farther out. Press **M** to throw a Molotov. Red radar squares mark fuel cylinders: leave room for the secondary blast. Broken structures and furniture return after 120 seconds of match simulation; occupied locations wait until clear. The ground and perimeter remain solid. The host runs damage, vehicle movement, fire and repairs; fragments and character breakup are local visuals.
 
+### Ramming and crushing
+
+![A bulldozer buckles the lower container under a loaded stack](docs/freight-impact.jpg)
+
+*Staged in the yard with the HUD hidden.*
+
+- **Breach cover.** Shots and collisions dent freight containers from the struck side. Watch the radar footprint shrink. Collapse the bottom container to bring down the one above it. The folded steel stays on the ground until repairs.
+- **Clear a path.** A slow nudge can tip a chair or slide a desk. A hard hit separates the seat, back and base or tears the worktop off its legs. Loose equipment flies in the direction of the strike.
+- **Run down opponents.** Aim the nose or rear of a moving vehicle at an opponent. Direct impacts deal more damage than glancing blows. Survivors get knocked back. A lethal hit earns the driver a kill and a team point, including the winning point. Teammates are protected.
+
 ## Overdrive
 
 ![Skylit atrium, showroom and 206 Plus in the first-person view](docs/overdrive.jpg)
@@ -39,7 +49,7 @@ AK-47 pickups remain.
 ### Checking multiplayer
 
 Refresh all tabs after an update. With two people in the same public match the
-badges below the radar read **V8 · HOST · 2/16** and **V8 · ONLINE · 2/16**.
+badges below the radar read **V9 · HOST · 2/16** and **V9 · ONLINE · 2/16**.
 Press **Tab** to check both callsigns. **OFFLINE · SOLO** means local practice.
 If the connection fails, choose **Retry** to try again or **Practice alone**
 to play solo. A guest only shows ONLINE after receiving the host's match state.
@@ -147,7 +157,7 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The v8 room also synchronizes demolition, driving and fires. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
+The v9 room also synchronizes demolition, driving and fires. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 
@@ -217,7 +227,11 @@ apply on the next match.
 
 ## Architecture
 
-The game uses ES modules, Three.js 0.160 via an import map and a local copy of PeerJS 1.5.4 from the npm distribution. Its MIT license is in `vendor/peerjs-LICENSE.txt`.
+The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/cannon-es) through an ES module import map and ships a local copy of PeerJS 1.5.4. See the [cannon-es](vendor/cannon-es-LICENSE.txt) and [PeerJS](vendor/peerjs-LICENSE.txt) MIT licenses.
+
+- `src/driving.js` resolves vehicle collisions and calculates impact speed along the contact normal. The host awards damage and points.
+- `src/demolition.js` tracks damage, support, dents and repairs. `src/crumple.js` folds the textured shells. Players and shots use the same reduced cover boxes.
+- `src/rubble.js` runs up to 36 nearby rigid fragments at a fixed 60 Hz with cannon-es. The fragments interact with the floor, nearby cover and one another. They are cosmetic and expire after 9–12 seconds.
 
 - `src/main.js` wires the menu, loading, pause and settings overlays.
 - `src/menu.js` renders the menu, the 3D character preview and the RH gag.
@@ -251,7 +265,7 @@ npm test
 npm start
 ```
 
-`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker and a real loopback LAN server in separate browser contexts. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use a pinned local copy of Three.js, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
+`npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker and a real loopback LAN server in separate browser contexts. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use pinned local copies of Three.js and cannon-es, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
 four presets, high-DPI resize, scope/FOV projection, smoke/transparency preservation,
 mobile controls, material-map caching, and render budgets. The pull-request workflow
 runs assets/authority, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera
@@ -277,7 +291,7 @@ Then open `http://127.0.0.1:4173` (open two tabs to play against yourself).
 
 ## Deployment
 
-GitHub Pages can serve the repository root directly; all local assets use relative paths. A network connection is required on first load for Three.js. Public matches use PeerJS and WebRTC. The LAN launcher serves Three.js locally and relays match messages without the public broker.
+GitHub Pages can serve the repository root directly; all local assets use relative paths. A network connection is required on first load for Three.js and cannon-es. Public matches use PeerJS and WebRTC. The LAN launcher serves both modules locally and relays match messages without the public broker.
 
 When publishing CSS or JavaScript changes, update the `?v=` release key throughout `index.html` (stylesheet, module entry point, and local import-map entries). Keep every local module in that map; `npm test` checks that the release keys agree. This prevents a fresh page from reusing incompatible cached assets. HUD icons also have intrinsic dimensions so a missing or stale stylesheet cannot enlarge them over the game. If an already-open tab shows the old HUD after deployment, reload with Ctrl+Shift+R (Cmd+Shift+R on macOS).
 

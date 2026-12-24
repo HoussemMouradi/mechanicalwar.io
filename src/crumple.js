@@ -1,0 +1,97 @@
+import * as THREE from 'three';
+import { DENT_TRAVEL } from './demolition.js';
+import { GRAVITY } from './props.js';
+
+// Only damaged containers leave the static batch. Sample the original surface
+// on every update so shared edges stay welded and repeated dents don't drift.
+function fold(shell) {
+  const { part, mesh, original, dent, compression, collapse } = shell;
+  const { axis, sign, offset } = dent;
+  const alongX = axis === 'x';
+  const half = alongX ? part.hx : part.hz;
+  const cross = alongX ? part.hz : part.hx;
+  const position = mesh.geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = original.getX(i), y = original.getY(i), z = original.getZ(i);
+    const depth = (alongX ? x : z) * sign / half;
+    const lateral = (alongX ? z : x) / cross;
+    const height = (y / part.hy + 1) / 2;
+    const near = (depth + 1) / 2;
+    const focus = Math.max(0, 1 - Math.abs(lateral - offset) * 1.4);
+    const buckle = Math.sin(Math.PI * height);
+    const pleat = Math.sin(5 * Math.PI * height + lateral * 2 + depth);
+    // Keep the far rail anchored. Accordion folds gather around the strike,
+    // with a shallow depression through the roof above the point of contact.
+    const crush = compression * (DENT_TRAVEL + 0.22 * collapse);
+    const indent = near * compression * buckle * (0.32 * focus + 0.115 * (1 + pleat));
+    const u = sign * (half * (depth - 2 * near * crush) - indent);
+    const w = lateral * (cross - compression * buckle * (0.08 + 0.07 * pleat));
+    const ripple = Math.sin(11 * depth + 4 * lateral) + 0.6 * Math.sin(18 * lateral - 6 * depth);
+    const h = height * (2 * part.hy * (1 - collapse) + collapse * (0.13 + 0.055 * ripple)
+      - compression * (1 - collapse) * near * (0.11 + 0.43 * focus + 0.065 * ripple));
+    position.setXYZ(i, alongX ? u : w, h, alongX ? w : u);
+  }
+  position.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingSphere();
+}
+
+export class Crumple {
+  constructor(world) {
+    this.world = world;
+    this.shells = new Map();
+  }
+
+  sync(dents, instant = false) {
+    for (const [id, shell] of this.shells) if (!dents.has(id)) {
+      shell.mesh.removeFromParent();
+      shell.mesh.geometry.dispose();
+      this.shells.delete(id);
+    }
+    for (const [id, dent] of dents) {
+      const part = this.world.parts[id];
+      let shell = this.shells.get(id);
+      if (!shell) {
+        const geometry = new THREE.BoxGeometry(2 * part.hx, 2 * part.hy, 2 * part.hz,
+          Math.ceil(part.hx * 9), 16, Math.ceil(part.hz * 9));
+        const mesh = new THREE.Mesh(geometry, part.finish);
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.position.set(part.x, part.y - part.hy, part.z);
+        this.world.root.add(mesh);
+        shell = { mesh, part, original: geometry.attributes.position.clone(), compression: 0, collapse: 0, vy: 0 };
+        this.shells.set(id, shell);
+      }
+      const support = part.supports?.[0];
+      const floor = dents.get(support)?.amount === 1 ? 0.14 : part.y - part.hy;
+      if (!instant && shell.dent === dent && shell.floor === floor) continue;
+      shell.dent = dent;
+      shell.floor = floor;
+      if (instant || shell.mesh.position.y < shell.floor) {
+        shell.mesh.position.y = shell.floor;
+        shell.vy = 0;
+      }
+      if (instant) {
+        shell.compression = dent.amount;
+        shell.collapse = dent.amount === 1 ? 1 : 0;
+      }
+      fold(shell);
+    }
+  }
+
+  update(dt) {
+    for (const shell of this.shells.values()) {
+      const { mesh, dent } = shell;
+      if (mesh.position.y > shell.floor) {
+        shell.vy -= GRAVITY * dt;
+        mesh.position.y = Math.max(shell.floor, mesh.position.y + shell.vy * dt);
+        // The unsupported upper box crumples on landing, not in midair.
+        if (mesh.position.y > shell.floor) continue;
+      }
+      const collapsing = dent.amount === 1 && mesh.position.y === shell.floor;
+      if (shell.compression === dent.amount && (!collapsing || shell.collapse === 1)) continue;
+      shell.compression = Math.min(dent.amount, shell.compression + dt * 4);
+      if (collapsing) shell.collapse = Math.min(1, shell.collapse + dt * 3.2);
+      fold(shell);
+    }
+  }
+}

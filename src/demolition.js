@@ -2,6 +2,8 @@ import { PROPS, WEAPONS } from './config.js';
 import { clearSegment } from './survival.js';
 
 const REBUILD = 120;
+// Fraction of the original container span lost just before collapse.
+export const DENT_TRAVEL = 0.36;
 export const fleetSpots = [{ id: 'garage', kind: 'car', x: -34.5, z: 12, yaw: Math.PI }];
 export const tankSpots = [];
 for (const side of [-1, 1]) {
@@ -49,6 +51,9 @@ export class Demolition {
     });
     this.damage = new Map();
     this.broken = new Map();
+    this.dents = new Map();
+    this.dirtyDents = new Set();
+    this.repairs = new Map();
     this.replacements = new Map();
     this.original = new Map([...host.props].map(([id, prop]) => [id, { ...prop }]));
     this.elapsed = 0;
@@ -59,7 +64,22 @@ export class Demolition {
     return this.below[id].length && this.below[id].every(base => this.broken.has(base));
   }
 
-  hit(box, damage, attacker, origin) {
+  // A container compresses from the first struck face towards the far rail.
+  // Preserve that axis so a second hit never expands cover into a player.
+  dent(part, amount, origin, point) {
+    const { id, x, z, hx, hz } = part;
+    const dx = (origin[0] - x) / hx, dz = (origin[2] - z) / hz;
+    const axis = Math.abs(dx) > Math.abs(dz) ? 'x' : 'z';
+    const offset = axis === 'x' ? (point[2] - z) / hz : (point[0] - x) / hx;
+    const previous = this.dents.get(id);
+    const face = previous || { axis, sign: Math.sign(axis === 'x' ? dx : dz) || 1, offset: Math.max(-1, Math.min(1, offset)) };
+    this.dents.set(id, { ...face, amount: Math.min(1, amount) });
+    this.dirtyDents.add(id);
+    if (amount < 1) this.repairs.set(id, this.elapsed + REBUILD);
+    else this.repairs.delete(id);
+  }
+
+  hit(box, damage, attacker, origin, impulse, point = origin) {
     const { partId, propId, vehicleId, tankId } = box;
     if (vehicleId) return this.host.driving.hit(vehicleId, damage, attacker);
     if (tankId) return this.host.fuel.hit(tankId, damage, attacker);
@@ -69,6 +89,7 @@ export class Demolition {
     if (!part && (!prop || prop.state === 'held')) return false;
     const key = partId ?? propId;
     const total = (this.damage.get(key) || 0) + damage;
+    if (part?.container) this.dent(part, total / part.hp, origin, point);
     if (total < (part ? part.hp : prop.type === 'desk' ? 75 : prop.type === 'chair' ? 38 : 15)) {
       this.damage.set(key, total);
       return false;
@@ -78,11 +99,11 @@ export class Demolition {
     else {
       prop.state = 'broken';
       this.replacements.set(propId, this.elapsed + REBUILD);
-      this.host.releaseStack(prop, attacker?.id);
+      this.host.releaseStack(prop, attacker?.id, impulse);
     }
-    this.changes.push([key, origin]);
+    this.changes.push([key, origin, null, impulse]);
     if (part) for (const id of this.above[partId]) {
-      if (this.unsupported(id)) this.hit({ partId: id }, this.parts[id].hp, attacker, origin);
+      if (this.unsupported(id)) this.hit({ partId: id }, this.parts[id].hp, attacker, origin, [0, -1, 0]);
     }
     return true;
   }
@@ -103,7 +124,7 @@ export class Demolition {
       if (Math.hypot(...end.map((x, i) => x - start[i])) > w.range + 0.65) continue;
       const box = boxes.find(b => distance(end, b) < 0.025);
       if (!box || !clearSegment(start, end, colliders.filter(c => c !== box && (!box.propId || c.propId !== box.propId)))) continue;
-      this.hit(box, w.dmg, p, start);
+      this.hit(box, w.dmg, p, start, undefined, end);
     }
   }
 
@@ -147,9 +168,17 @@ export class Demolition {
 
   step(dt) {
     this.elapsed += dt;
+    for (const [id, deadline] of this.repairs) {
+      if (deadline > this.elapsed || this.occupied(this.parts[id])) continue;
+      this.repairs.delete(id);
+      this.damage.delete(id);
+      this.dents.delete(id);
+      this.dirtyDents.add(id);
+    }
     for (const [id, deadline] of this.broken) {
       if (deadline > this.elapsed || this.unsupported(id) || this.occupied(this.parts[id])) continue;
       this.broken.delete(id);
+      if (this.dents.delete(id)) this.dirtyDents.add(id);
       this.changes.push([id, null]);
     }
     for (const [id, deadline] of this.replacements) {
@@ -159,8 +188,10 @@ export class Demolition {
       this.host.props.set(id, { ...p });
       this.changes.push([id, null, [p.x, p.y, p.z, p.ry]]);
     }
-    if (this.changes.length) {
-      this.host.emit({ type: 'demolition', changes: this.changes });
+    if (this.changes.length || this.dirtyDents.size) {
+      const dents = [...this.dirtyDents].map(id => [id, this.dents.get(id) || null]);
+      this.host.emit({ type: 'demolition', changes: this.changes, dents });
+      this.dirtyDents.clear();
       this.changes = [];
     }
   }

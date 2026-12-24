@@ -62,13 +62,26 @@ export class Host {
   }
 
   mapState() {
-    return { district: this.district(), broken: [...this.demolition.broken.keys()] };
+    return { district: this.district(), broken: [...this.demolition.broken.keys()], dents: [...this.demolition.dents] };
   }
 
-  crush(c, vehicle, speed) {
-    const driver = this.players.get(vehicle.owner);
-    const power = vehicle.kind === 'car' ? 9 * speed : 135 + 35 * speed;
-    return this.demolition.hit(c, power, driver, [vehicle.x, 1, vehicle.z]);
+  crush(c, v, speed, nx = v.sin, nz = v.cos) {
+    const driver = this.players.get(v.owner);
+    const ram = v.kind !== 'car' && (v.controls?.tool || v.controls?.gas > 0);
+    if (speed < 0.8) return false;
+    // Normal kinetic energy in kJ. Tracks can keep applying pressure after
+    // the chassis stops, while a glancing car impact retains its slide.
+    const energy = 0.5 * v.mass * speed ** 2;
+    const power = energy * 1.35 + (ram ? speed * 22 : 0);
+    const kick = Math.min(12, speed * 0.7 + v.tool * 3);
+    const impulse = [-nx * kick, 1 + 3 * v.tool, -nz * kick];
+    const prop = this.props.get(c.propId);
+    if (prop?.state === 'rest' && power < (prop.type === 'desk' ? 75 : 38)) {
+      // At parking speeds furniture slides and tips instead of disintegrating.
+      this.launch(prop, driver?.id, [prop.x, prop.y, prop.z], impulse, kick, false);
+      return true;
+    }
+    return this.demolition.hit(c, power, driver, [v.x, 1, v.z], impulse);
   }
 
   scorch(x, y, z, radius, damage, attacker) {
@@ -516,7 +529,7 @@ export class Host {
     this.demolition.area([x, y, z], w.blast + 1.5, 380, s);
   }
 
-  damage(t, amount, s, weapon, head, blast) {
+  damage(t, amount, s, weapon, head, blast, shove) {
     if (!t.alive || this.phase !== 'live' || !Number.isFinite(amount) || amount <= 0) return;
     t.using = null;
     const key = head ? 'helmet' : 'armor', gear = t[key];
@@ -528,7 +541,7 @@ export class Host {
       if (gear.hp <= 0) t[key] = null;
     }
     t.hp = Math.max(0, Math.round(t.hp - amount));
-    this.emit({ type: 'dmg', t: t.id, hp: t.hp, by: s.id, head, w: weapon, from: [r2(s.x), r2(s.z)] });
+    this.emit({ type: 'dmg', shove, t: t.id, hp: t.hp, by: s.id, head, w: weapon, from: [r2(s.x), r2(s.z)] });
     if (t.hp > 0) { this.sendVitals(t); return; }
     if (t.vehicle) this.driving.exit(t, true);
     t.alive = false;
@@ -581,16 +594,18 @@ export class Host {
 
   // Releasing a support wakes only the items resting on it, recursively
   // including stacked furniture. Every client gets the same fall and spin.
-  releaseStack(prop, by) {
+  releaseStack(prop, by, impulse) {
     const { solid, half } = PROPS[prop.type];
     if (!solid) return;
     const top = prop.y - half[1] + solid;
+    const base = propBox(prop);
     for (const item of this.props.values()) {
       if (item === prop || item.state !== 'rest') continue;
-      const h = PROPS[item.type].half;
-      if (Math.abs(item.y - h[1] - top) > 0.014 ||
-          Math.abs(item.x - prop.x) > half[0] + h[0] || Math.abs(item.z - prop.z) > half[2] + h[2]) continue;
-      this.launch(item, by, [item.x, item.y, item.z], [0, 0, 0], 0, false);
+      if (Math.abs(item.y - PROPS[item.type].half[1] - top) > 0.014) continue;
+      const b = propBox(item);
+      if (Math.abs(item.x - prop.x) > base.hx + b.hx || Math.abs(item.z - prop.z) > base.hz + b.hz) continue;
+      const velocity = impulse ? [impulse[0] * 0.7, impulse[1] + 1.5, impulse[2] * 0.7] : [0, 0, 0];
+      this.launch(item, by, [item.x, item.y, item.z], velocity, impulse ? 8 : 0, false);
     }
   }
 

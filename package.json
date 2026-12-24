@@ -10,6 +10,7 @@
     "@playwright/test": "^1.61.1"
   },
   "dependencies": {
+    "cannon-es": "0.20.0",
     "three": "0.160.0",
     "ws": "8.23.2"
   }
