@@ -155,6 +155,40 @@ test('the 3D preview cycles all models independently of team, loadout and match 
   expect(errors).toEqual([]);
 });
 
+test('long lobby weapons fit throughout a turn on a 4:3 screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.mw?.menu);
+  const bounds = await page.evaluate(async () => {
+    const { Vector3 } = await import('three');
+    const { WEAPONS } = await import('/src/config.js');
+    const { menu } = window.mw, { camera, rig } = menu;
+    const point = new Vector3(), result = {};
+    const count = Object.keys(WEAPONS).length;
+    for (let i = 0; i < count; i++) {
+      document.getElementById('nextWeapon').click();
+      if (!['m4a4', 'awp', 'rpg'].includes(menu.previewType)) continue;
+      camera.updateMatrixWorld();
+      let edge = 0;
+      for (let turn = 0; turn < 12; turn++) {
+        rig.root.rotation.y = turn * Math.PI / 6;
+        rig.hold.updateWorldMatrix(true, true);
+        rig.hold.traverseVisible(mesh => {
+          if (!mesh.isMesh) return;
+          const { position } = mesh.geometry.attributes;
+          for (let i = 0; i < position.count; i++) {
+            point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).project(camera);
+            edge = Math.max(edge, Math.abs(point.x), Math.abs(point.y));
+          }
+        });
+      }
+      result[menu.previewType] = edge;
+    }
+    return result;
+  });
+  for (const type of ['m4a4', 'awp', 'rpg']) expect(bounds[type], type).toBeLessThan(1);
+});
+
 test('instanced furniture follows independent visibility and movement across rebuilds', async ({ page }) => {
   await page.goto('/');
   await page.waitForFunction(() => !!window.mw?.menu);

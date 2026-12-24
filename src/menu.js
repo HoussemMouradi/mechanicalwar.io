@@ -64,13 +64,37 @@ export class Menu {
       const ratio = renderPixelRatio(previewBudget, w, h, Math.min(devicePixelRatio, 1.75));
       renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
-      this.camera.position.set(0, 1.4, Math.max(2.34, 2.78 / this.camera.aspect));
-      this.camera.lookAt(0.039, 1.465, 0);
+      this.framePreview();
       this.camera.updateProjectionMatrix();
     };
     this.resize();
     this.observer = new ResizeObserver(this.resize);
     this.observer.observe(canvas);
+  }
+
+  framePreview() {
+    if (!this.rig) return;
+    // Fit the weapon's full turn, including the projectile beyond the muzzle.
+    // Measure only on selection and resize, so idle motion never pumps the zoom.
+    const { hold } = this.rig;
+    hold.updateWorldMatrix(true, true);
+    const point = new THREE.Vector3();
+    let radiusSq = 0, bottom = 1.44;
+    hold.traverseVisible(mesh => {
+      if (!mesh.isMesh) return;
+      const { position } = mesh.geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+        radiusSq = Math.max(radiusSq, point.x ** 2 + point.z ** 2);
+        bottom = Math.min(bottom, point.y);
+      }
+    });
+    const radius = Math.sqrt(radiusSq) + 0.04;
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const halfAngle = Math.atan(halfHeight * this.camera.aspect * 0.94);
+    const distance = Math.max(2.46, radius / Math.sin(halfAngle),
+      radius + (1.5 - bottom) / halfHeight);
+    this.camera.position.set(0, 1.44 - (distance - 2.46) * 0.16, distance);
   }
 
   // Cards share one six-portrait sheet baked from the neutral outfits.
@@ -106,6 +130,7 @@ export class Menu {
     const cycle = delta => {
       this.previewType = types[(types.indexOf(this.previewType) + delta + types.length) % types.length];
       this.rig.setPreviewWeapon(this.previewType);
+      this.framePreview();
       $('previewName').textContent = WEAPONS[this.previewType].name;
     };
     $('prevWeapon').addEventListener('click', () => cycle(-1));
@@ -178,6 +203,7 @@ export class Menu {
     if (this.rig) this.scene.remove(this.rig.root);
     this.rig = new CharacterRig(this.profile.char, this.profile.team || 0);
     this.rig.setPreviewWeapon(this.previewType);
+    this.framePreview();
     $('previewName').textContent = WEAPONS[this.previewType].name;
     this.scene.add(this.rig.root);
   }
