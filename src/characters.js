@@ -4,7 +4,8 @@ import { charById, TEAMS, PROPS } from './config.js';
 import { buildWeapon, GRIPS } from './weapons.js';
 import { buildPropMesh, carryPoints } from './props.js';
 import { beveledBoxGeo } from './geometry.js';
-import { makeExchange } from './motion.js';
+import { fingerPose, makeExchange, remoteSlash } from './motion.js';
+import { remoteFingers } from './gloves.js';
 import { buildHead } from './heads.js';
 import { ripstop, fieldKit, kitUV } from './finishes.js';
 
@@ -268,13 +269,8 @@ function arm(torso, side, shoulder, c, team) {
   glove.panel(WEBBING, 0.067, 0.034, 0.013, 0, -0.02, 0.034);
   for (let i = -1; i <= 1; i++)
     glove.panel(TRIM, 0.011, 0.018, 0.005, i * 0.017, -0.021, 0.042);
-  for (let i = 0; i < 4; i++) {
-    glove.add(shaped([[-0.022, 0.009, 0.012, -0.01], [-0.01, 0.011, 0.021],
-      [0.009, 0.011, 0.016, 0.009], [0.016, 0.009, 0.01, 0.011]], 0.78, 8),
-      WEBBING, (i - 1.5) * side * 0.021, -0.057 + (i === 3 ? 0.01 : 0), -0.008, 0.46);
-  }
-  glove.add(new THREE.CapsuleGeometry(0.016, 0.034, 3, 8), WEBBING, -side * 0.039, -0.018, -0.027, 0.73, 0, side * 0.25);
   glove.fit(hand, leather);
+  hand.add(remoteFingers(side));
 }
 
 // Embroidered department panels remain readable from either side of the vest.
@@ -652,6 +648,9 @@ export class CharacterRig {
     this.hips = this.body.getObjectByName('hips');
     this.torso = this.body.getObjectByName('torso');
     for (const name of ['legL', 'legR', 'armL', 'armR']) this[name] = chain(this.body, name);
+    for (const arm of [this.armL, this.armR]) {
+      arm.digits = arm.end.getObjectByName('digits').morphTargetInfluences;
+    }
 
     // Keep the original head pivot: castPlayers also uses it for hit testing.
     this.neck = joint(this.torso, 'neck', 0, 0.58);
@@ -680,6 +679,8 @@ export class CharacterRig {
 
   // Hands go to the held item's grip points (hold-local), or hang relaxed when nothing is held.
   poseArms(right, left) {
+    this.armR.free = !right;
+    this.armL.free = !left;
     this.hold.updateMatrix();
     const toTorso = p => p && new THREE.Vector3(...p).applyMatrix4(this.hold.matrix);
     const sx = this.armR.upper.position.x;
@@ -689,6 +690,7 @@ export class CharacterRig {
 
   setWeapon(type) {
     if (this.weaponType === type && !this.propKey) return;
+    this.slashing = false;
     this.weaponType = type;
     this.propKey = null;
     this.hold.clear();
@@ -696,7 +698,7 @@ export class CharacterRig {
     if (!type) { this.poseArms(null, null); return; }
     const w = buildWeapon(type);
     makeExchange(w);
-    w.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    w.traverse(o => { if (o.isMesh) o.castShadow = !o.material.transparent; });
     this.hold.add(w);
     this.muzzle = w.userData.parts.muzzle;
     const g = this.grip = GRIPS[type];
@@ -756,13 +758,17 @@ export class CharacterRig {
     this.poseArms(right, left);
   }
 
-  // state: { speed, crouch, pitch, alive, onGround }
+  // state: { speed, crouch, pitch, alive, onGround, slashT?, slashSide? }
   update(dt, st) {
     this.helmet.visible = st.helmet?.hp > 0;
     this.armor.visible = st.armor?.hp > 0;
     this.heavy.visible = this.armor.visible && st.armor.tier === 2;
     this.contact.visible = st.onGround && st.alive;
     if (!st.alive) {
+      if (this.slashing && this.weaponType === 'knife') {
+        remoteSlash(this, 0, 1);
+        this.slashing = false;
+      }
       this.deadT = Math.min(1, this.deadT + dt * 2.6);
       const e = 1 - Math.pow(1 - this.deadT, 3);
       this.body.rotation.x = e * 1.5;
@@ -775,6 +781,21 @@ export class CharacterRig {
     this.body.position.set(0, 0, 0);
     const moving = st.speed > 0.4;
     this.phase += dt * (moving ? 3 + st.speed * 1.3 : 1.2);
+    let pressure = 0;
+    if (this.weaponType === 'knife' && (st.slashT > 0 || this.slashing)) {
+      pressure = remoteSlash(this, st.slashT || 0, st.slashSide);
+      this.slashing = st.slashT > 0;
+    }
+    fingerPose(this.armR.digits, this.phase, this.weaponType, false, 0, pressure);
+    fingerPose(this.armL.digits, this.phase, this.weaponType, true, 0, 0);
+    // Empty hands hang open. The offhand closes into a guard for a strike.
+    if (this.armL.free || this.armR.free) {
+      for (let i = 0; i < 5; i++) {
+        const relaxed = 0.5 - 0.054 * i;
+        if (this.armL.free) this.armL.digits[i] += relaxed * (1 - pressure);
+        if (this.armR.free) this.armR.digits[i] += relaxed;
+      }
+    }
     const swing = moving ? Math.sin(this.phase) * Math.min(0.75, st.speed * 0.14) : 0;
     const crouch = st.crouch ? 1 : 0;
     this.hips.position.y = HIP_Y - crouch * 0.34 + (moving ? Math.abs(Math.cos(this.phase)) * 0.03 : Math.sin(this.phase) * 0.005);

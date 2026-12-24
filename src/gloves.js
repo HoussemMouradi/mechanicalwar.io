@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fieldKit, kitUV } from './finishes.js';
 import { StaticBatch, beveledBoxGeo, trs } from './geometry.js';
 
@@ -34,10 +35,12 @@ sleeveBase.map = sleeveBase.bumpMap = fieldKit;
 sleeveBase.bumpScale = 0.0012;
 sleeveBase.roughnessMap = null;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const fingerMaterial = textile(0xffffff, 0.78);
+fingerMaterial.vertexColors = true;
 
 // A sweep with tailored cross sections. The radius tapers between stations.
 // Keep the artist coordinates in mm until the assembled hand is placed.
-function sweep(batch, material, stations, width = 1, sides = 10, wrinkle = 0) {
+function sweep(batch, material, stations, width = 1, sides = 10, wrinkle = 0, rings = null) {
   const curve = new THREE.CatmullRomCurve3(stations.map(a => V(...a)), false, 'catmullrom');
   const count = 2 * (stations.length - 1);
   const geometry = new THREE.TubeGeometry(curve, count, 1, sides, false);
@@ -47,6 +50,7 @@ function sweep(batch, material, stations, width = 1, sides = 10, wrinkle = 0) {
     const t = i / count;
     const center = curve.getPointAt(t);
     const u = curve.getUtoTmapping(t) * (stations.length - 1);
+    if (rings) rings.push(u);
     const k = Math.min(stations.length - 2, Math.floor(u));
     const r = THREE.MathUtils.lerp(stations[k][3], stations[k + 1][3], u - k);
     for (let j = 0; j <= sides; j++) {
@@ -79,7 +83,88 @@ function sweep(batch, material, stations, width = 1, sides = 10, wrinkle = 0) {
     n.setXYZ(a, p.x, p.y, p.z);
     n.setXYZ(b, p.x, p.y, p.z);
   }
-  batch.add(geometry, material, trs(0, 0, 0));
+  if (batch) batch.add(geometry, material, trs(0, 0, 0));
+  return geometry;
+}
+
+// Bake the open pose by unfolding the distal joint, middle joint, then
+// knuckle. A single shared mesh has five independent morph weights, so
+// repeated players and weapon switches need no per-joint draws or skinning.
+class Glove extends StaticBatch {
+  fingers = [];
+
+  digit(index, path, axis, bends, color = suede.color, sides = 10) {
+    const rings = [];
+    const geo = sweep(null, null, path, 1, sides, 0, rings);
+    const { position, normal } = geo.attributes;
+    const tint = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+    const open = position.clone(), facing = normal.clone();
+    const p = V(), n = V(), rotation = new THREE.Quaternion();
+    const joints = bends.map(([station, angle]) => ({
+      pivot: V(...path[station]), angle, station,
+    })).reverse();
+    axis.normalize();
+    for (let i = 0; i < position.count; i++) {
+      const u = rings[Math.floor(i / (sides + 1))];
+      p.fromBufferAttribute(position, i);
+      n.fromBufferAttribute(normal, i);
+      let light = 1;
+      for (const { pivot, angle, station } of joints) {
+        const weight = THREE.MathUtils.smoothstep(u, station - 0.72, station + 0.72);
+        rotation.setFromAxisAngle(axis, weight * angle);
+        p.sub(pivot).applyQuaternion(rotation).add(pivot);
+        n.applyQuaternion(rotation);
+        light -= 0.29 * Math.max(0, 1 - Math.abs(u - station) * 2.8);
+      }
+      tint.setXYZ(i, color.r * light, color.g * light, color.b * light);
+      open.setXYZ(i, p.x, p.y, p.z);
+      facing.setXYZ(i, n.x, n.y, n.z);
+    }
+    geo.setAttribute('color', tint);
+    this.fingers.push({ index, geo, open, facing });
+  }
+
+  build(parent) {
+    super.build(parent);
+    const geometry = mergeGeometries(this.fingers.map(f => f.geo));
+    const { position, normal } = geometry.attributes;
+    const targets = geometry.morphAttributes;
+    // Absolute targets keep the bounding sphere valid for all five poses.
+    targets.position = Array.from({ length: 5 }, () => position.clone());
+    targets.normal = Array.from({ length: 5 }, () => normal.clone());
+    let offset = 0;
+    for (const { index, open, facing } of this.fingers) {
+      targets.position[index].array.set(open.array, offset);
+      targets.normal[index].array.set(facing.array, offset);
+      offset += open.array.length;
+    }
+    const fingers = new THREE.Mesh(geometry, fingerMaterial);
+    fingers.name = 'digits';
+    parent.add(fingers);
+    return fingers;
+  }
+}
+
+// A lighter version in the arm chain's local axes, with the fingertips
+// folding toward -Z and the thumb opposing the other four fingers.
+const remoteForms = new Map();
+export function remoteFingers(side) {
+  if (!remoteForms.has(side)) {
+    const glove = new Glove(), color = new THREE.Color(0x394049);
+    for (let i = 0; i < 4; i++) {
+      const x = (i - 1.5) * side * 20, y = i === 3 ? -49 : -57;
+      glove.digit(i, [[x, -32, 13, 10], [x, y, 13, 11], [x, y-17, 2, 10],
+        [x, y-19, -19, 9], [x, y-9, -33, 8], [x, y+1, -35, 3]],
+        V(-1, 0, 0.045 * side * (i-1.5)), [[1, 0.43], [2, 0.75], [3, 0.64]], color, 6);
+    }
+    glove.digit(4, [[-side*29, 1, -9, 14], [-side*39, -17, -24, 16],
+      [-side*33, -36, -39, 13], [-side*12, -46, -43, 10], [-side*6, -47, -41, 3]],
+      V(0.25, 0, -side), [[1, 0.54], [2, 0.47]], color, 6);
+    const mesh = glove.build(new THREE.Group());
+    mesh.scale.setScalar(0.001);
+    remoteForms.set(side, mesh);
+  }
+  return remoteForms.get(side).clone();
 }
 
 function cuff(batch, wrist, side, support) {
@@ -132,21 +217,25 @@ function horizontal(batch, knife) {
   for (let i = 0; i < 4; i++) {
     const z = -32 + i * 21;
     const h = y - (knife ? 18 : 23) + (i === 3 ? 2 : 0);
-    sweep(batch, suede, [[side*(x+5), y+4, z, 9], [side*(x+7), h+10, z, 11],
-      [side*(x-4), h-3, z, 10], [side*7, h-6, z, 9], [-side*13, h-4, z, 9],
-      [-side*(x-8), h+8, z, 9], [-side*(x-8), h+17, z, 3]]);
+    const tip = knife ? 18 : [30, 33, 31, 25][i];
+    const length = [15, 20, 16, 11][i];
+    batch.digit(i, [[side*(x+5), y+4, z, 9], [side*(x+7), h+10, z, 11],
+      [side*(x-4), h-3, z, 10], [side*7, h-6, z, 9], [-side*11, h-4, z, 8.8],
+      [-side*tip, h+6, z, 8.5], [-side*tip, h+length, z, 3]],
+      V((1.5-i)*0.13, 0, side), [[1, 0.4], [2, 0.59], [4, 0.68]]);
     batch.add(beveledBoxGeo(9, 21, 16, 3), rubber, trs(side*(x+18), y-9, z, 0, 0, -side*0.25));
     for (let j = 0; j < 3; j++) batch.add(beveledBoxGeo(2, 2, 11, 0.6), leather,
       trs(side*(x+22+j), y-13+j*4, z, 0, 0, -side*0.25));
   }
   const top = knife ? 22 : 39;
-  sweep(batch, suede, [[side*(x+8), -12, 55, 20], [side*(x+9), 5, 31, 23],
+  const lift = V(1, -side * 0.52, 0);
+  batch.digit(4, [[side*(x+8), -12, 55, 20], [side*(x+9), 5, 31, 23],
     [side*(x+3), top-11, 8, 16], [side*(x-2), top, -13, 13],
-    [side*(x-3), top+1, -42, 11], [side*(x-4), top, -51, 2]], 1, 14);
-  sweep(batch, leather, [[side*(x+15), top-14, 11, 5], [side*(x+8), top+4, -13, 8],
-    [side*(x+4), top+8, -34, 7], [side*(x+2), top+6, -45, 2]]);
-  sweep(batch, thread, [[side*(x+22), top-16, 12, 0.7], [side*(x+17), top, -9, 0.65],
-    [side*(x+11), top+5, -37, 0.6]], 1, 5);
+    [side*(x-3), top+1, -42, 11], [side*(x-4), top, -51, 2]],
+    lift, [[1, 0.23], [3, 0.26]], suede.color, 14);
+  batch.digit(4, [[side*(x+10), 1, 33, 1], [side*(x+15), top-14, 11, 5],
+    [side*(x+8), top+4, -13, 8], [side*(x+4), top+8, -34, 7], [side*(x+2), top+6, -45, 2]],
+    lift, [[0, 0.23], [2, 0.26]], leather.color);
   cuff(batch, wrist, side, !knife);
 }
 
@@ -157,22 +246,27 @@ function upright(batch, side, paired) {
   sweep(batch, leather, [[side*x, -5, -33, 8], [side*x, -7, -13, 23],
     [side*x, -9, 12, 26], [side*x, -8, 36, 27], [...wrist.toArray(), 24]], 1.42, 16);
   for (let i = 0; i < 4; i++) {
-    const y = 19 - i * 20, z = i * 4 - (outer ? 43 : 32);
-    sweep(batch, suede, [[side*(x+8), y, 15, 10], [side*(x+10), y, z+17, 11],
-      [side*(x-6), y, z, 10], [-side*4, y, z-1, 10], [-side*20, y, z+4, 8], [-side*24, y, z+10, 3]]);
+    const trigger = side > 0 && i === 0;
+    const y = 19 - i * 20, z = i * 4 - (trigger ? 49 : outer ? 43 : 32);
+    const tip = trigger ? 12 : i === 3 ? 17 : 24;
+    batch.digit(i, [[side*(x+8), y, 15, 10], [side*(x+10), y, z+17, 11],
+      [side*(x-6), y, z, 10], [-side*4, y, z-1, 9], [-side*(tip-4), y, z+6, 8], [-side*tip, y, z+14, 3]],
+      V((1.5-i)*0.1, -side, 0), [[1, 0.68], [2, 0.66], [3, 0.6]]);
     batch.add(beveledBoxGeo(9, 16, 25, 3), rubber, trs(side*(x+20), y, z+23, 0, -side*0.15));
   }
   const thumb = outer ? [[-36, -6, 44, 19], [-35, 16, 27, 22], [-26, 31, 0, 14], [-19, 36, -33, 11], [-19, 36, -42, 2]]
-    : [[33, -8, 53, 23], [15, 13, 48, 21], [-13, 19, 36, 15], [-24, 21, 7, 13], [-27, 21, -16, 3]];
-  sweep(batch, suede, thumb, 1, 14);
+    : [[side*33, -8, 53, 23], [side*15, 13, 48, 21], [-side*13, 19, 36, 15], [-side*24, 21, 7, 13], [-side*27, 21, -16, 3]];
+  const lift = outer ? V(1, 0.54, 0) : V(0.7, side * 0.42, -side);
+  const bends = [[1, 0.28], [2, 0.26]];
+  batch.digit(4, thumb, lift, bends, suede.color, 14);
   const padding = thumb.map(([x, y, z, r], i) => [x, y + r * 0.77, z + 2, i ? r * 0.6 : 1]);
-  sweep(batch, rubber, padding, 0.7);
+  batch.digit(4, padding, lift, bends, rubber.color);
   for (let i = 0; i < 4; i++) {
     const z = i * 4 - (outer ? 20 : 9);
     for (let j = -1; j <= 1; j++) batch.add(beveledBoxGeo(2.2, 1.6, 14, 0.6), leather,
       trs(side * (x + 24), 19 - i * 20 + j * 3.7, z, 0, -side * 0.15));
   }
-  sweep(batch, thread, padding.map(([x, y, z, r]) => [x - r * 0.62, y + r * 0.55, z, 0.55]), 1, 5);
+  batch.digit(4, padding.map(([x, y, z, r]) => [x - r * 0.62, y + r * 0.55, z, 0.55]), lift, bends, thread.color, 5);
   cuff(batch, wrist, side, false);
 }
 
@@ -183,16 +277,16 @@ function pinch(batch) {
     [47, -11, 34, 29], [52, -18, 63, 32]], 1, 16);
   for (let i = 0; i < 4; i++) {
     const z = i * 19 - 32;
-    sweep(batch, suede, [[50, -8, z, 9], [34, -13, z, 12], [13, -14, z, 10],
-      [-9, -11, z, 9], [-23 + i * 3, -10, z, 8], [-31 + i * 3, -11, z, 2]], 1, 14);
+    batch.digit(i, [[50, -8, z, 9], [34, -13, z, 12], [13, -14, z, 10],
+      [-9, -11, z, 9], [-23 + i * 3, -10, z, 8], [-31 + i * 3, -11, z, 2]],
+      V(0, (i-1.5)*0.16, 1), [[1, 0.28], [2, 0.32], [3, 0.12]]);
     batch.add(beveledBoxGeo(12, 19, 16, 3), rubber, trs(56, -9, z));
   }
-  sweep(batch, suede, [[44, -3, 47, 17], [40, 11, 26, 19], [19, 17, 7, 14],
-    [-2, 14, -3, 12], [-16, 12, -9, 10], [-23, 12, -11, 3]], 1, 16);
-  sweep(batch, leather, [[46, 14, 30, 5], [25, 26, 10, 9], [5, 23, -2, 7],
-    [-13, 20, -8, 5], [-19, 18, -10, 1]], 0.8, 12);
-  for (const z of [-1, 1]) sweep(batch, thread, [[35, 29, 17 + z * 6, 0.6],
-    [18, 30, 6 + z * 6, 0.7], [-8, 24, -6 + z * 4, 0.55]], 1, 5);
+  batch.digit(4, [[44, -3, 47, 17], [40, 11, 26, 19], [19, 17, 7, 14],
+    [-2, 14, -3, 12], [-16, 12, -9, 10], [-23, 12, -11, 3]],
+    V(1, 0, -1), [[1, 0.23], [2, 0.2]], suede.color, 14);
+  batch.digit(4, [[46, 14, 30, 5], [25, 26, 10, 9], [5, 23, -2, 7],
+    [-13, 20, -8, 5], [-19, 18, -10, 1]], V(1, 0, -1), [[0, 0.23], [1, 0.2]], leather.color);
   cuff(batch, V(52, -18, 63), 1, true);
 }
 
@@ -204,14 +298,16 @@ function cradle(batch, small) {
     [30, -10, 37, 27], [34, -17, 60, 29]], 1.48, 16);
   for (let i = 0; i < 4; i++) {
     const y = 27 - i * 19;
-    sweep(batch, suede, [[27, y, 4, 9], [19, y, -20, 12], [4, y, -40, 10],
-      [-2 - 12 * bend, y, -54, 9], [-8 - 19 * bend, y, -65, 8], [-12 - 23 * bend, y, -70, 2]], 1, 12);
+    batch.digit(i, [[27, y, 4, 9], [19, y, -20, 12], [4, y, -40, 10],
+      [-2 - 12 * bend, y, -54, 9], [-8 - 19 * bend, y, -65, 8], [-12 - 23 * bend, y, -70, 2]],
+      V((1.5-i)*0.16, -1, 0), [[1, 0.46], [2, 0.35], [3, 0.24]]);
     batch.add(beveledBoxGeo(8, 15, 22, 3), rubber, trs(42, y, -5, 0, -0.22));
   }
-  sweep(batch, suede, [[33, -10, 48, 17], [16, 9, 42, 20], [3, 24, 48, 14],
-    [-8 - 15 * bend, 39, 59, 12], [-15 - 19 * bend, 48, 64, 4]], 1, 14);
-  sweep(batch, rubber, [[31, 4, 54, 6], [10, 27, 55, 9], [-6 - 15 * bend, 43, 67, 7],
-    [-13 - 19 * bend, 48, 67, 2]], 1, 12);
+  batch.digit(4, [[33, -10, 48, 17], [16, 9, 42, 20], [3, 24, 48, 14],
+    [-8 - 15 * bend, 39, 59, 12], [-15 - 19 * bend, 48, 64, 4]],
+    V(0.1, 1, -1), [[1, 0.37], [2, 0.19]], suede.color, 14);
+  batch.digit(4, [[31, 4, 54, 6], [10, 27, 55, 9], [-6 - 15 * bend, 43, 67, 7],
+    [-13 - 19 * bend, 48, 67, 2]], V(0.1, 1, -1), [[0, 0.37], [1, 0.19]], rubber.color);
   cuff(batch, V(34, -17, 60), 1, false);
 }
 
@@ -223,7 +319,7 @@ export function glovedHand(type, left, sleeveColor) {
   const horizontalGrip = type === 'disc' || knife || (left && !paired && type !== 'rpg');
   const key = pot || type === 'disc' ? type : knife ? 'knife' : horizontalGrip ? 'support' : !left ? 'right' : paired ? 'paired' : 'left';
   if (!forms.has(key)) {
-    const batch = new StaticBatch(), group = new THREE.Group();
+    const batch = new Glove(), group = new THREE.Group();
     if (type === 'disc') pinch(batch);
     else if (pot) cradle(batch, type === 'succulent');
     else if (horizontalGrip) horizontal(batch, knife);
@@ -238,6 +334,7 @@ export function glovedHand(type, left, sleeveColor) {
     sleeves.set(sleeveColor, material);
   }
   const hand = forms.get(key).clone();
+  hand.userData.digits = hand.getObjectByName('digits').morphTargetInfluences;
   for (const mesh of hand.children) if (mesh.material === sleeveBase) mesh.material = sleeves.get(sleeveColor);
   const sign = left ? -1 : 1;
   const wrist = horizontalGrip ? V(sign * (knife ? 36 : 52), knife ? -22 : -18, 63)
