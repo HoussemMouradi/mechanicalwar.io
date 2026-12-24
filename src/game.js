@@ -83,6 +83,7 @@ export class Game {
   async start() {
     this.initRenderer();
     this.world = buildWorld(this.scene, this.quality);
+    if (this.aoPass) this.aoPass.sun = this.world.lights.sun;
     this.hud = new Hud(this.world);
     this.fx = new Effects(this.scene);
     this.smokeEffects = new SmokeEffects(this.scene);
@@ -111,7 +112,7 @@ export class Game {
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 0.89;
     this.renderer.shadowMap.enabled = q.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.id = 'game';
@@ -164,7 +165,7 @@ export class Game {
       this.composer.addPass(this.aoPass);
       this.composer.addPass(new OfficeWorldPass(this.scene, this.camera, true));
       // Bloom belongs to bright fixtures/screens, before hands and gun are drawn.
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.23, 0.48, 1.26));
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.18, 0.42, 1.42));
       const vp = new RenderPass(this.viewScene, this.viewCamera);
       vp.clear = false;
       vp.clearDepth = true;
@@ -178,7 +179,7 @@ export class Game {
         vec2 edge = 2.0 * vUv - 1.0;
         rgb = mix(vec3(brightness), rgb, 1.09);
         rgb *= mix(vec3(0.96, 1.01, 1.065), vec3(1.05, 1.018, 0.961), smoothstep(0.08, 0.67, brightness));
-        rgb += 0.042 * rgb * (1.0 - rgb) * (brightness - 0.36);
+        rgb += 0.22 * rgb * (1.0 - rgb) * (brightness - 0.36);
         gl_FragColor.rgb = clamp(rgb * (1.0 - 0.088 * dot(edge, edge)), 0.0, 1.0);
       `);
       this.composer.addPass(output);

@@ -181,7 +181,7 @@ export function buildWorld(scene, quality) {
     if (floorMats.has(source)) return floorMats.get(source);
     const mat = source.clone();
     mat.lightMap = TEX.bounce(false, xs, zs, W, D);
-    mat.lightMapIntensity = 2.45;
+    mat.lightMapIntensity = 2.02;
     floorMats.set(source, mat);
     return mat;
   }
@@ -207,7 +207,7 @@ export function buildWorld(scene, quality) {
 
   // The circulation path is a graphite inset, edged in each department's color.
   const runner = M.concrete.clone();
-  runner.color.setHex(0x747f8f);
+  runner.color.setHex(0x929eaf);
   runner.normalScale.setScalar(0.38);
   runner.roughness = 0.39;
   runner.metalness = 0.26;
@@ -816,10 +816,10 @@ export const SPAWNS = {
 
 function addLights(scene, quality) {
   const lights = [];
-  scene.fog = new THREE.FogExp2(0xa6c2d6, 0.0083);
-  scene.add(new THREE.HemisphereLight(0xc3deff, 0x92725e, 0.75));
+  scene.fog = new THREE.FogExp2(0x93afc7, 0.0072);
+  scene.add(new THREE.HemisphereLight(0xb9daff, 0x977258, 0.61));
 
-  const sun = new THREE.DirectionalLight(0xffd49a, quality.shadows ? 5.65 : 1.14);
+  const sun = new THREE.DirectionalLight(0xffd39c, quality.shadows ? 7.3 : 1.34);
   sun.position.set(46, 52, 33);
   sun.target.position.set(0, 0, 0);
   scene.add(sun, sun.target);

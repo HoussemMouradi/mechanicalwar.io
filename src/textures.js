@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFinish } from './finishes.js';
 
 const cache = new Map();
 let anisotropy = 8;
@@ -189,7 +190,7 @@ export const TEX = {
     cache.set('surfaceRough:' + t.uuid, cache.get('surfaceRough:' + source.uuid));
     return t;
   }),
-  concrete: () => cached('concrete', () => makeSurface('concrete')),
+  concrete: () => cached('concrete', () => applyFinish(makeSurface('concrete'), 'stone')),
   tiles: () => cached('tiles', () => makeSurface('tiles')),
   fabric: () => cached('fabric', () => makeSurface('fabric')),
   metal: () => cached('metal', () => makeSurface('metal')),

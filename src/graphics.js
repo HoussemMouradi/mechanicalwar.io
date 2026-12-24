@@ -94,9 +94,54 @@ export class OfficeAOPass extends SSAOPass {
     this.kernelRadius = 0.65; // metres: contact detail, not a dark room-sized halo
     this.minDistance = 0.008 / (camera.far - camera.near);
     this.maxDistance = 1.1 / (camera.far - camera.near);
-    // Keep corners legible rather than crushing the office's existing lighting.
-    this.ssaoMaterial.fragmentShader = this.ssaoMaterial.fragmentShader.replace(
-      'vec3( 1.0 - occlusion )', 'vec3( 1.0 - occlusion * 0.65 )'
+    // Integrate sunlight along the visible segment of each camera ray. The
+    // sun's orthographic shadow map already contains the trusses and blinds.
+    // Share AO's reduced resolution and blur, with scattering in green.
+    Object.assign(this.ssaoMaterial.uniforms, {
+      sunDepth: { value: null },
+      viewToSun: { value: new THREE.Matrix4() },
+      sunDirection: { value: new THREE.Vector3() },
+    });
+    this.ssaoMaterial.fragmentShader = this.ssaoMaterial.fragmentShader
+      .replace('void main()', `
+        uniform sampler2D sunDepth;
+        uniform mat4 viewToSun;
+        uniform vec3 sunDirection;
+
+        float scatter(vec3 endpoint) {
+          if (dot(sunDirection, sunDirection) < .5) return 0.;
+          float distanceToSurface = length(endpoint);
+          vec3 direction = endpoint / max(distanceToSurface, .001);
+          float stride = min(distanceToSurface, 24.) / 12.;
+          float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .00584))));
+          vec3 stepSun = mat3(viewToSun) * direction * stride;
+          vec3 sampleSun = viewToSun[3].xyz + stepSun * jitter;
+          float lit = 0.;
+          for (int i = 0; i < 12; i++) {
+            float blocker = unpackRGBAToDepth(texture2D(sunDepth, sampleSun.xy));
+            if (all(greaterThanEqual(sampleSun, vec3(0.))) && all(lessThanEqual(sampleSun, vec3(1.)))) {
+              lit += step(sampleSun.z, blocker);
+            }
+            sampleSun += stepSun;
+          }
+          float forward = max(0., dot(direction, sunDirection));
+          return lit * stride * (.0035 + .019 * pow(forward, 4.));
+        }
+
+        void main()`)
+      .replace('vec4( 1.0 ); // don\'t influence background', 'vec4(1., 0., 0., 1.);')
+      .replace('vec3( 1.0 - occlusion )', 'vec3(1. - occlusion * .78, scatter(viewPosition), 0.)');
+    this.blurMaterial.fragmentShader = this.blurMaterial.fragmentShader
+      .replace('float result = 0.0;', 'vec3 result = vec3(0.);')
+      .replace('vUv + offset ).r;', 'vUv + offset ).rgb;');
+    // Fixed-function blending gives scatter + opaque * AO without another
+    // render target or a read from the current framebuffer.
+    this.copyMaterial.blendSrc = THREE.OneFactor;
+    this.copyMaterial.blendDst = THREE.SrcAlphaFactor;
+    this.copyMaterial.blendSrcAlpha = THREE.ZeroFactor;
+    this.copyMaterial.blendDstAlpha = THREE.OneFactor;
+    this.copyMaterial.fragmentShader = this.copyMaterial.fragmentShader.replace(
+      'opacity * texel', 'vec4(vec3(1., .78, .49) * texel.g, texel.r)'
     );
   }
 
@@ -119,12 +164,22 @@ export class OfficeAOPass extends SSAOPass {
     // FOV also changes when scoping, not just on window resize.
     this.ssaoMaterial.uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix);
     this.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value.copy(this.camera.projectionMatrixInverse);
+    const uniforms = this.ssaoMaterial.uniforms;
+    if (this.sun?.shadow.map) {
+      uniforms.sunDepth.value = this.sun.shadow.map.texture;
+      uniforms.viewToSun.value.multiplyMatrices(this.sun.shadow.matrix, this.camera.matrixWorld);
+      uniforms.sunDirection.value.subVectors(this.sun.position, this.sun.target.position)
+        .transformDirection(this.camera.matrixWorldInverse);
+    } else {
+      uniforms.sunDirection.value.set(0, 0, 0);
+      uniforms.sunDepth.value = null;
+    }
     // The world pass already updated dynamic shadows. Don't draw them twice.
     const autoUpdate = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
     this.beautyTexture = readBuffer.texture;
     try {
-      // Multiply AO directly into the opaque color buffer, preserving its depth
+      // Composite AO and sunlight into the opaque color buffer, preserving its depth
       // for the subsequent transparent-world pass. No sampling of this buffer.
       super.render(renderer, readBuffer, readBuffer, ...args);
     } finally {

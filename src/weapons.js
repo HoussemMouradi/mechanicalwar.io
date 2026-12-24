@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFinish } from './finishes.js';
 import { makeExchange } from './motion.js';
 import { hatchback, overdrive } from './motors.js';
 import { glovedHand, attachSleeves } from './gloves.js';
@@ -12,7 +13,7 @@ const TILE = 0.125;
 const SIDES = [-1, 1];
 
 function finish(kind, seed) {
-  const size = 512, polymer = kind === 'polymer', wood = kind === 'wood';
+  const size = kind === 'metal' ? 768 : 512, polymer = kind === 'polymer', wood = kind === 'wood';
   const rng = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296);
   const base = document.createElement('canvas');
   base.width = base.height = size;
@@ -85,14 +86,14 @@ function printAtlas() {
 
 function mats() {
   if (MAT) return MAT;
-  const steel = finish('metal', 3181), rubber = finish('polymer', 871);
+  const steel = applyFinish(finish('metal', 3181), 'metal'), rubber = finish('polymer', 871);
   const coat = (color, roughness, metalness, map = steel) => new THREE.MeshStandardMaterial({
     vertexColors: true, envMapIntensity: map === rubber ? 0.72 : 1.23,
-    color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00035 : 0.00013,
+    color, roughness, metalness, map, roughnessMap: map, bumpMap: map, bumpScale: map === rubber ? 0.00035 : 0.00021,
   });
   MAT = {
-    gunMetal: coat(0x505c6b, 0.47, 0.79),
-    blued: coat(0x233141, 0.365, 0.81),
+    gunMetal: coat(0x545c63, 0.57, 0.79),
+    blued: coat(0x28323a, 0.49, 0.81),
     polymer: coat(0x272d32, 0.9, 0.04, rubber),
     steel: coat(0xa4b0b5, 0.33, 0.93),
     wood: coat(0xa4582f, 0.62, 0.08, finish('wood', 129)),
@@ -786,7 +787,7 @@ export function buildWeapon(type) {
         const [x, y, z] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
         const chamfer = 1 - THREE.MathUtils.smoothstep(Math.abs(Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) - 0.707), 0.005, 0.038);
         const wear = 0.53 + 0.27 * Math.cos(position.getZ(i) * 616) + 0.2 * Math.sin(position.getX(i) * 435);
-        const light = 0.94 + 0.068 * Math.max(0, y) + chamfer * wear * (0.24 + 0.38 * o.material.metalness);
+        const light = 0.89 + 0.14 * y + chamfer * wear * (0.33 + 1.35 * o.material.metalness);
         tint.setXYZ(i, light, light, light);
       }
       o.geometry.setAttribute('color', tint);

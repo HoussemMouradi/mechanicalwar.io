@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFinish } from './finishes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const heads = new Map();
@@ -12,7 +13,8 @@ const hairColor = {
 // projection used to sculpt the face, so the eyelids follow the eye sockets.
 function complexion(c) {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 512;
+  canvas.width = 640;
+  canvas.height = 512;
   const sx = canvas.width / 320, sy = canvas.height / 256;
   const ctx = canvas.getContext('2d');
   const lady = c.id === 'coffee', older = c.id === 'manager';
@@ -129,7 +131,8 @@ function complexion(c) {
   ctx.putImageData(pixels, 0, 0);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  return map;
+  map.anisotropy = 4;
+  return applyFinish(map, c.id + '-face');
 }
 
 // Rows are height, half breadth, front and back. The change in depth behind
@@ -149,7 +152,7 @@ const skull = [
 
 function faceGeometry(c) {
   const positions = [], uvs = [], indices = [];
-  const front = 56, rear = 9, sides = front + rear * 2 + 1;
+  const front = 72, rear = 12, sides = front + rear * 2 + 1;
   for (const [row, [y, radius, z, back]] of skull.entries()) {
     const mid = (z + back) / 2;
     const jaw = THREE.MathUtils.clamp(-y / 100, 0, 1);
@@ -167,15 +170,15 @@ function faceGeometry(c) {
         depth += 10 * relief(36, 9, 28, 14) - 5 * relief(34, 7, 14, 7)
           - 6 * relief(37, 23, 25, 10) - 7 * relief(53, -19, 20, 16)
           + 5 * relief(55, -55, 19, 22) + 3 * relief(30, -66, 7, 8);
-        const nose = 16 * relief(0, -10, 10, 29) + 21 * relief(0, -27, 12, 12)
-          + 11 * relief(14, -31, 6, 6);
+        const nose = 13 * relief(0, -10, 11, 29) + 19 * relief(0, -27, 12, 11)
+          + 10 * relief(14, -31, 6, 6) - 3 * relief(11, -35, 4, 3);
         // Upper/lower lid rolls, lip volume and a crease beneath the mouth.
         depth -= 1.7 * relief(34, 13, 16, 3) + 1.1 * relief(33, 3, 15, 3);
         depth -= 2.1 * relief(8, -61, 13, 4) + 2.7 * relief(0, -72, 21, 4);
         depth += 1.9 * relief(0, -79, 20, 5);
         depth -= nose * (c.id === 'coffee' || c.id === 'intern' ? .8 : 1);
       }
-      if (c.id === 'it' && y < -46) depth -= 18 * THREE.MathUtils.smoothstep(-y, 46, 110);
+      if (c.id === 'it' && y < -46) depth -= 13 * THREE.MathUtils.smoothstep(-y, 46, 110);
       positions.push(x, y, depth);
       // Blend to cylindrical mapping beyond the temples to avoid stretching the grain.
       const lateral = THREE.MathUtils.smoothstep(Math.abs(a), .77, 1.65);
@@ -212,7 +215,7 @@ function hairline(id) {
   const manager = id === 'manager', cap = id === 'vape', slick = id === 'sales', messy = id === 'intern';
   const hair = new THREE.Color(hairColor[id]);
   const positions = [], indices = [], colors = [], uvs = [];
-  const sides = 64, rows = 10;
+  const sides = 112, rows = 15;
   for (let i = 0; i <= sides; i++) {
     const t = i / sides;
     const angle = manager ? 1.06 + (TAU - 2.12) * t : TAU * t;
@@ -221,7 +224,7 @@ function hairline(id) {
     const widow = slick ? -11 * Math.exp(19 * (Math.cos(angle - .2) - 1)) : id === 'coffee' ? -8 * front : 0;
     const bottom = 15 + (messy ? 39 + 7 * Math.sin(angle * 9) : 48) * front + widow - 60 * Math.max(0, -c)
       - 24 * Math.exp(-(((c - .26) / .12) ** 2)) + Math.sin(angle * 12) * 2;
-    const crown = manager ? 60 + 9 * c : 126;
+    const crown = manager ? 57 + 9 * c + 4 * Math.sin(angle * 8) : 126;
     for (let j = 0; j <= rows; j++) {
       const f = Math.max(0, (j - 1) / (rows - 1));
       const lift = Math.sin(f * Math.PI / 2);
@@ -233,10 +236,10 @@ function hairline(id) {
       const z0 = THREE.MathUtils.lerp(fa, fb, r), z1 = THREE.MathUtils.lerp(ba, bb, r);
       const a = angle + (slick ? .64 : id === 'coffee' ? -.37 : .17) * f;
       const z = Math.cos(a), mid = (z0 + z1) / 2;
-      const strand = Math.cos(angle * 23 + f) + .25 * Math.sin(15 * angle - 2 * f);
+      const strand = Math.cos(angle * 23 + f) + .56 * Math.sin(43 * angle - 2 * f);
       const fringe = messy ? 3 * Math.sin(angle * 9 + 2 * f) + strand : strand;
       const edge = !j || (manager && (j === rows || !i || i === sides));
-      const volume = edge ? -7 : (manager || cap ? 4 : messy ? 11 : 9) + fringe;
+      const volume = edge ? -5 : (manager || cap ? 3 : messy ? 11 : 7) + fringe;
       const x = (radius + volume) * Math.sin(a);
       let depth = mid - (mid - z0 + volume) * z;
       if (z > 0) depth -= (1 - z) * z * (mid - z0) * .49;
@@ -273,13 +276,14 @@ function hairline(id) {
 let grain;
 function hairMap() {
   if (grain) return grain;
-  const w = 256, h = 128;
+  const w = 512, h = 256;
   const data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (x + w * y) * 4;
-      const a = x * TAU / w + .019 * Math.sin(y * .044 + x * .052);
-      const v = 192 + 33 * Math.cos(a * 47) + 23 * Math.sin(a * 105) + 6 * Math.cos(a * 7 - y * .03);
+      const a = x * TAU / w + .041 * Math.sin(y * .024 + x * .025);
+      const v = THREE.MathUtils.clamp(148 + 39 * Math.cos(a * 47) + 45 * Math.sin(a * 105)
+        + 31 * Math.cos(a * 11 - y * .03) + 23 * Math.sin(a * 205 + y * .01), 30, 255);
       data[i] = data[i + 1] = data[i + 2] = v;
       data[i + 3] = 255;
     }
@@ -335,11 +339,12 @@ function accessories(template, c, skin) {
   for (const s of [-1, 1]) {
     const x = (lady ? 87 : 90) * s;
     const shadow = skin.color.clone().multiply(new THREE.Color(0xc8917c));
-    oval(x, -9, 0, 13, 30, 17, skin.color, -.16 * s, .18);
+    const ear = skin.color.clone().multiplyScalar(.68);
+    oval(x, -9, 0, 13, 30, 17, ear, -.16 * s, .18);
     oval(x + 9 * s, -5, -4, 5, 20, 10, shadow, -.13 * s);
-    ribbon([[x + 14 * s, 4, -7], [x + 14 * s, -3, 2], [x + 13 * s, -17, 1]], 2.2, skin.color);
+    ribbon([[x + 14 * s, 4, -7], [x + 14 * s, -3, 2], [x + 13 * s, -17, 1]], 2.2, ear);
     ribbon([[x, -14, -14], [x + 8 * s, 7, -12], [x + 13 * s, 12, 4],
-      [x + 15 * s, -1, 10], [x + 7 * s, -25, 2]], 3.7, skin.color);
+      [x + 15 * s, -1, 10], [x + 7 * s, -25, 2]], 3.7, ear);
     if (lady) {
       oval(x, -35, -10, 5, 6, 5, gold, 0, 0, metal);
       const ring = new THREE.TorusGeometry(10, 2, 5, 14);
@@ -368,11 +373,6 @@ function accessories(template, c, skin) {
         }
       }
     }
-    if (manager || c.id === 'it') {
-      const broad = c.id === 'it';
-      lock([-4 * s, -53, -103], [16 * s, -51, -111], [36 * s, -67, -100], broad ? 11 : 8, hair);
-      lock([s, -51, -105], [21 * s, -52, -110], [34 * s, -65, -102], broad ? 8 : 6, hair);
-    }
   }
   if (lenses.length) {
     const glass = new THREE.MeshStandardMaterial({ color: 0xa8cada, roughness: .11, metalness: .22,
@@ -384,7 +384,7 @@ function accessories(template, c, skin) {
   }
   if (c.id === 'vape') {
     const shell = new THREE.SphereGeometry(1, 28, 10, 0, TAU, 0, Math.PI / 2);
-    add(shell.scale(110, 113, 124).translate(0, 32, 8), 0xb32625);
+    add(shell.scale(110, 113, 124).translate(0, 32, 8), 0x841c18);
     add(new THREE.CylinderGeometry(1, 1, 14, 28).scale(110, 1, 124).translate(0, 31, 8), 0x822220);
     oval(0, 32, 141, 94, 9, 63, 0xa7201e);
     oval(0, 145, 8, 9, 5, 9, 0x6e1415);
@@ -406,12 +406,12 @@ function accessories(template, c, skin) {
     origin.position.set(25, -69, -175);
     template.add(origin);
   } else if (c.id === 'intern') {
-    for (let i = 0; i < 11; i++) {
-      const x = i * 13 - 63, z = -98 + x * x * .005;
-      const strand = new THREE.Color(hair).multiplyScalar(.85 + (i % 3) * .14);
-      const curl = 14 * Math.cos(i * 2.31);
+    for (let i = 0; i < 32; i++) {
+      const x = i * 4.2 - 65, z = -98 + x * x * .005;
+      const strand = new THREE.Color(hair).multiplyScalar(.65 + (i % 5) * .18);
+      const curl = 12 * Math.cos(i * 2.31);
       lock([x * .85, 104, z + 43], [x + 7, 81 + curl, z - 6],
-        [x - 12 + curl, 48 + 16 * Math.cos(i * 2.6), z - 7], 11 + (i % 3), strand);
+        [x - 14 + curl, 48 + 16 * Math.cos(i * 2.6), z - 7], 5 + (i % 4), strand);
     }
   } else if (c.id === 'it') {
     oval(0, -5, 121, 31, 40, 30, hair, 0, 0, strands);
@@ -446,6 +446,7 @@ function accessories(template, c, skin) {
     const polished = batch === metal;
     template.add(new THREE.Mesh(mergeGeometries(batch), new THREE.MeshStandardMaterial({
       map: batch === strands ? hairMap() : null,
+      bumpMap: batch === strands ? hairMap() : null, bumpScale: .00048,
       vertexColors: true, roughness: polished ? .26 : .78, metalness: polished ? .66 : 0,
       side: polished ? THREE.DoubleSide : THREE.FrontSide,
     })));
@@ -455,13 +456,10 @@ function accessories(template, c, skin) {
 function makeHead(c, skin) {
   const template = new THREE.Group();
   // Give the profiles a small readability boost at match distance.
-  template.scale.set(.00104, .001, .001);
+  template.scale.set(.00097, .001, .001);
   const skinMap = complexion(c);
-  const relief = skinMap.clone();
-  relief.colorSpace = THREE.NoColorSpace;
   template.add(new THREE.Mesh(faceGeometry(c), new THREE.MeshStandardMaterial({
-    map: skinMap, roughness: c.id === 'manager' ? .56 : .69,
-    bumpMap: relief, bumpScale: 0.00052, envMapIntensity: 0.55,
+    map: skinMap, roughness: .69, bumpMap: skinMap, bumpScale: .00038, envMapIntensity: .48,
   })));
   accessories(template, c, skin);
   return template;

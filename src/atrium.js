@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyFinish } from './finishes.js';
 import { boxGeo, planeGeo, trs } from './geometry.js';
 
 // The stepped roof and the gameplay volume share these dimensions.
@@ -6,23 +7,24 @@ export const HALL = { x: 27, z: 13, top: 6.6 };
 
 function glazing() {
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 256;
+  c.width = c.height = 1024;
   const ctx = c.getContext('2d');
   const sky = ctx.createLinearGradient(0, 0, 0, c.height);
   sky.addColorStop(0, '#5093c4');
   sky.addColorStop(0.65, '#aff0ff');
   sky.addColorStop(1, '#fff0d0');
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.scale(c.width / 512, c.height / 256);
   for (let i = 0; i < 80; i++) {
     const x = 225 + 213 * Math.sin(i * 43), y = 116 + 38 * Math.sin(0.011 * x) + 32 * Math.cos(i * 3);
     const g = ctx.createRadialGradient(x, y, 0, x, y, 60);
     g.addColorStop(0, '#ffffff58'); g.addColorStop(1, '#ffffff00');
     ctx.fillStyle = g; ctx.fillRect(x - 60, y - 60, 120, 120);
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = applyFinish(new THREE.CanvasTexture(c), 'sky');
   map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshBasicMaterial({ map, color: new THREE.Color(2.4, 2.8, 3.25) });
+  return new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.68, 1.74, 1.88) });
 }
 
 export function buildAtrium(batch, M, ceiling, quality) {
@@ -73,7 +75,13 @@ export function buildAtrium(batch, M, ceiling, quality) {
     }
     if (x === X) break;
     for (const z of [-8, 0, 8]) {
-      batch.add(planeGeo(6, 6), sky, trs(x + 3, top, z, Math.PI / 2), { cast: false });
+      // A single continuous cloud field spans all 27 sections of glazing.
+      const pane = planeGeo(6, 6);
+      const uv = pane.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(i, (x + X + uv.getX(i) * 6) / (2 * X), (z + Z - 3 + uv.getY(i) * 6) / (2 * Z));
+      }
+      batch.add(pane, sky, trs(x + 3, top, z, Math.PI / 2), { cast: false });
       for (let i = 0; i < 3; i++) {
         beam(enamel, x + i * 2, 6.44, z, i ? 0.075 : 0.42, 0.27, 6.05);
         beam(enamel, x + 3, 6.48, z - 3 + i * 2, 6, 0.115, 0.075);
@@ -119,7 +127,8 @@ export function polishAisle(material) {
         float glancing = pow(1. - abs(viewRay.y), 2.);
         vec2 lights = vFloor.xz + rFloor.xz * (3.8 / max(0.06, rFloor.y));
         float strip = 1. - smoothstep(0., blur * 0.75, abs(abs(lights.y) - 2.35));
-        float shine = bounds * panel * (0.25 + 0.75 * rib) * (0.05 + glancing * 0.18);
+        float grid = smoothstep(0., blur * .65, abs(mod(roof.x, 2.) - 1.));
+        float shine = bounds * panel * (0.18 + 0.82 * rib) * (.54 + grid * .46) * (0.065 + glancing * 0.26);
         outgoingLight += vec3(.79,.91,1.) * shine + vec3(1.,.83,.56) * strip * 0.14 * (1. - smoothstep(24., 27., abs(lights.x)));
         #include <opaque_fragment>`);
   };

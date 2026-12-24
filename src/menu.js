@@ -26,7 +26,7 @@ export class Menu {
     const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.78;
+    renderer.toneMappingExposure = 0.62;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
@@ -39,8 +39,8 @@ export class Menu {
 
     this.camera = new THREE.PerspectiveCamera(26, 1, 0.1, 10);
     this.scene.add(new THREE.HemisphereLight(0xc8d7fa, 0x605446, 0.51));
-    const key = new THREE.DirectionalLight(0xffedcf, 1.84);
-    key.position.set(2.3, 4.4, 2.1);
+    const key = new THREE.DirectionalLight(0xffedd7, 3.2);
+    key.position.set(-2.5, 3.65, 2.9);
     key.target.position.set(0, 1.25, 0);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -48,22 +48,22 @@ export class Menu {
     key.shadow.bias = -0.0002;
     key.shadow.normalBias = 0.003;
     this.scene.add(key, key.target);
-    this.rim = new THREE.DirectionalLight(0xffbb65, 4.8);
+    this.rim = new THREE.DirectionalLight(0xffbb65, 6.2);
     this.rim.position.set(-2.5, 1.2, -2.2);
-    const edge = new THREE.DirectionalLight(0xc2e1ff, 3.1);
+    const edge = new THREE.DirectionalLight(0xaed8ff, 5.8);
     edge.position.set(2.4, 2.8, -3.5);
     this.scene.add(this.rim, edge);
 
     this.turn = 0;
-    this.previewType = 'plus';
+    this.previewType = 'm4a4';
     this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.resize = () => {
       const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
       const ratio = Math.min(devicePixelRatio, 1.75, Math.sqrt(2400000 / (w * h)));
       renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
-      this.camera.position.set(0, 1.51, Math.max(2.82, 3.03 / this.camera.aspect));
-      this.camera.lookAt(0.055, 1.34, 0);
+      this.camera.position.set(0, 1.53, Math.max(2.52, 2.92 / this.camera.aspect));
+      this.camera.lookAt(0.055, 1.41, 0);
       this.camera.updateProjectionMatrix();
     };
     this.resize();

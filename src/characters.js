@@ -6,6 +6,7 @@ import { buildPropMesh, carryPoints } from './props.js';
 import { beveledBoxGeo } from './geometry.js';
 import { makeExchange } from './motion.js';
 import { buildHead } from './heads.js';
+import { ripstop } from './finishes.js';
 
 const HIP_Y = 0.9;
 const BLACK = 0x171c22, WEBBING = 0x313942, TRIM = 0x48515b, STITCH = 0x868480;
@@ -37,6 +38,9 @@ function fabricMaterial() {
 }
 
 const fabric = fabricMaterial();
+const combatCloth = fabric.clone();
+combatCloth.map = ripstop;
+combatCloth.envMapIntensity = 0.72;
 const leather = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, roughnessMap: fabric.map });
 const hardware = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.78 });
 const TILE = 0.128;
@@ -136,7 +140,7 @@ function leg(hips, side, c) {
   const lower = joint(upper, name + 'Lower', 0, -0.43);
   const foot = joint(lower, name + 'End', 0, -0.43);
   const thigh = new Garment(), shin = new Garment(), boot = new Garment();
-  const shorts = c.id === 'it', canvas = shade(c.pants, 0.72);
+  const canvas = shade(c.pants, 0.72);
   thigh.add(shaped([
     [-0.456, 0.062, 0.07, -0.004, 0.52], [-0.423, 0.075, 0.084, -0.007, 0.82],
     [-0.39, 0.08, 0.078, 0, 0.7, -0.011], [-0.368, 0.071, 0.076, 0, 0.5, 0.005],
@@ -151,27 +155,20 @@ function leg(hips, side, c) {
   thigh.panel(c.pants, 0.022, 0.05, 0.124, side * 0.103, -0.165, -0.013, -0.12);
   thigh.panel(BLACK, 0.009, 0.047, 0.021, side * 0.115, -0.18, -0.037, -0.12);
   thigh.panel(shade(canvas, 0.8), 0.01, 0.065, 0.03, side * 0.102, -0.24, -0.006, -0.12);
-  thigh.fit(upper);
+  thigh.fit(upper, combatCloth);
 
-  if (shorts) {
-    shin.add(shaped([[-0.35, 0.04, 0.045], [-0.25, 0.051, 0.056, 0.012],
-      [-0.154, 0.067, 0.072, 0.018], [-0.06, 0.061, 0.071, 0.004], [0.03, 0.064, 0.066]]), c.skin);
-    shin.add(shaped([[-0.36, 0.039, 0.046], [-0.23, 0.056, 0.064, 0.014],
-      [-0.22, 0.059, 0.065, 0.014]]), WEBBING);
-  } else {
-    shin.add(shaped([
-      [-0.365, 0.042, 0.043, 0, 0.48], [-0.318, 0.048, 0.051, 0.005, 0.65],
-      [-0.297, 0.059, 0.063, 0.005, 0.56, 0.005], [-0.284, 0.071, 0.073, 0.008, 1.12, -0.005],
-      [-0.26, 0.058, 0.062, 0.01, 0.66, -0.015], [-0.237, 0.074, 0.075, 0.012, 1.12, -0.008], [-0.16, 0.078, 0.086, 0.014],
-      [-0.096, 0.075, 0.081, 0.008, 0.8, 0.012], [-0.074, 0.084, 0.088, 0.002, 1.07, -0.009],
-      [-0.045, 0.071, 0.076, 0, 0.66, 0.009], [0.019, 0.069, 0.073, 0, 0.62],
-    ]), c.pants);
-    shin.add(shaped([[-0.123, 0.079, 0.086, 0.011], [-0.094, 0.079, 0.086, 0.009]]), BLACK);
-    shin.add(shaped([[-0.115, 0.041, 0.009], [-0.087, 0.059, 0.021],
-      [-0.014, 0.065, 0.026], [0.031, 0.05, 0.011]], 0.73), WEBBING, 0, 0, -0.077, -0.12);
-    shin.panel(TRIM, 0.064, 0.036, 0.012, 0, -0.035, -0.1, -0.12);
-  }
-  shin.fit(lower);
+  shin.add(shaped([
+    [-0.365, 0.042, 0.043, 0, 0.48], [-0.318, 0.048, 0.051, 0.005, 0.65],
+    [-0.297, 0.059, 0.063, 0.005, 0.56, 0.005], [-0.284, 0.071, 0.073, 0.008, 1.12, -0.005],
+    [-0.26, 0.058, 0.062, 0.01, 0.66, -0.015], [-0.237, 0.074, 0.075, 0.012, 1.12, -0.008], [-0.16, 0.078, 0.086, 0.014],
+    [-0.096, 0.075, 0.081, 0.008, 0.8, 0.012], [-0.074, 0.084, 0.088, 0.002, 1.07, -0.009],
+    [-0.045, 0.071, 0.076, 0, 0.66, 0.009], [0.019, 0.069, 0.073, 0, 0.62],
+  ]), c.pants);
+  shin.add(shaped([[-0.123, 0.079, 0.086, 0.011], [-0.094, 0.079, 0.086, 0.009]]), BLACK);
+  shin.add(shaped([[-0.115, 0.041, 0.009], [-0.087, 0.059, 0.021],
+    [-0.014, 0.065, 0.026], [0.031, 0.05, 0.011]], 0.73), WEBBING, 0, 0, -0.077, -0.12);
+  shin.panel(TRIM, 0.064, 0.036, 0.012, 0, -0.035, -0.1, -0.12);
+  shin.fit(lower, combatCloth);
 
   const sole = c.id === 'vape' ? 0x948f83 : 0x14181b;
   boot.add(shaped([[-0.03, 0.063, 0.139, -0.057], [-0.011, 0.068, 0.146, -0.057],
@@ -220,27 +217,22 @@ function arm(torso, side, shoulder, c, team) {
   sleeve.panel(team, 0.004, 0.028, 0.043, side * 0.096, 0.015, -0.016);
   sleeve.cord(shade(c.shirt, 0.51), 0.0025, [[0, -0.173, -0.075], [side * 0.026, -0.204, -0.064],
     [side * 0.035, -0.248, -0.059], [side * 0.018, -0.311, -0.061]]);
-  sleeve.fit(upper);
+  sleeve.fit(upper, combatCloth);
 
-  if (c.id === 'it') {
-    forearm.add(shaped([[-0.3, 0.036, 0.034], [-0.19, 0.041, 0.042],
-      [-0.088, 0.055, 0.054, 0.005], [-0.053, 0.055, 0.053], [0.02, 0.052, 0.054]]), c.skin);
-  } else {
-    forearm.add(shaped([
-      [-0.26, 0.041, 0.043, 0, 0.7], [-0.232, 0.045, 0.046, 0, 0.82, 0.009],
-      [-0.208, 0.055, 0.056, 0, 1, -0.009], [-0.189, 0.047, 0.05, 0, 0.66, -0.006],
-      [-0.163, 0.054, 0.055, 0, 0.93, 0.015], [-0.09, 0.063, 0.063, 0, 1, -0.01],
-      [-0.052, 0.058, 0.062, 0, 0.67, 0.012], [-0.031, 0.064, 0.065, 0, 1, 0.004],
-      [0.016, 0.058, 0.059, 0, 0.51],
-    ]), c.sleeve);
-  }
+  forearm.add(shaped([
+    [-0.26, 0.041, 0.043, 0, 0.7], [-0.232, 0.045, 0.046, 0, 0.82, 0.009],
+    [-0.208, 0.055, 0.056, 0, 1, -0.009], [-0.189, 0.047, 0.05, 0, 0.66, -0.006],
+    [-0.163, 0.054, 0.055, 0, 0.93, 0.015], [-0.09, 0.063, 0.063, 0, 1, -0.01],
+    [-0.052, 0.058, 0.062, 0, 0.67, 0.012], [-0.031, 0.064, 0.065, 0, 1, 0.004],
+    [0.016, 0.058, 0.059, 0, 0.51],
+  ]), c.sleeve);
   forearm.add(shaped([[-0.317, 0.041, 0.041], [-0.27, 0.046, 0.046],
     [-0.232, 0.049, 0.05]]), BLACK);
   forearm.add(shaped([[-0.28, 0.047, 0.048], [-0.245, 0.05, 0.051]]), WEBBING);
   forearm.panel(TRIM, 0.014, 0.028, 0.049, 0, -0.261, 0.047, 0, Math.PI / 2);
   for (const x of [-0.017, 0, 0.017]) forearm.panel(team, 0.009, 0.024, 0.004, x, -0.261, -0.046, 0, 0, -0.34);
   forearm.add(shaped([[-0.212, 0.05, 0.05], [-0.198, 0.051, 0.052]]), BLACK);
-  forearm.fit(lower);
+  forearm.fit(lower, combatCloth);
   if (side === 1 && c.id === 'sales') {
     const watch = new Garment(), gold = 0xdaac55;
     watch.add(shaped([[-0.27, 0.05, 0.051], [-0.244, 0.053, 0.054]]), gold);
@@ -302,22 +294,30 @@ function patch(torso, team, back = false, backpack = false) {
 
 function vest(torso, c, team, color, width) {
   const vest = new Garment();
-  const trim = shade(color, 0.26);
-  const binding = shade(color, 0.62);
+  const canvas = new THREE.Color(team === 1 ? 0x675942 : 0x394858);
+  const trim = canvas.clone().multiplyScalar(0.59);
+  const binding = new THREE.Color(color).lerp(canvas, 0.48);
   // Contoured underlayer, cummerbund and hem.
   vest.add(shaped([[0.094, width - 0.023, 0.123], [0.124, width - 0.007, 0.136],
     [0.19, width, 0.141], [0.36, width - 0.002, 0.141],
     [0.47, width - 0.027, 0.136], [0.511, width - 0.058, 0.121]], 0.63, 20), BLACK);
   vest.add(shaped([[0.124, width - 0.004, 0.144], [0.162, width + 0.006, 0.151],
     [0.335, width + 0.003, 0.154], [0.451, width - 0.02, 0.148],
-    [0.497, width - 0.053, 0.136]], 0.62, 20), shade(color, 0.48));
+    [0.497, width - 0.053, 0.136]], 0.62, 20), canvas);
   vest.add(shaped([[0.151, width + 0.008, 0.154], [0.185, width + 0.009, 0.154]], 0.62, 20), trim);
 
   for (const side of [-1, 1]) {
     // The strap travels over the shoulder, beneath a buckle and down the back.
     const x = side * 0.127;
-    vest.panel(BLACK, 0.066, 0.051, 0.213, x, 0.565, 0);
-    vest.panel(color, 0.046, 0.05, 0.193, x, 0.57, 0);
+    // Padded yoke curves over the clavicle and joins the two strap ends.
+    vest.add(shaped([[-0.138, 0.034, 0.016, 0.548], [-0.105, 0.042, 0.024, 0.58],
+      [-0.066, 0.043, 0.026, 0.6], [0.01, 0.041, 0.027, 0.608],
+      [0.076, 0.043, 0.025, 0.599], [0.135, 0.035, 0.021, 0.559]], 0.58), canvas,
+      x, 0, 0, -Math.PI / 2);
+    for (const dx of [-0.026, 0.026]) {
+      vest.cord(STITCH, 0.0015, [[x + dx, 0.562, -0.145], [x + dx, 0.62, -0.068],
+        [x + dx, 0.633, 0.01], [x + dx, 0.615, 0.085], [x + dx, 0.562, 0.145]]);
+    }
     for (const face of [-1, 1]) {
       vest.panel(WEBBING, 0.066, 0.173, 0.044, x, 0.503, face * 0.121, -face * 0.4);
       vest.panel(binding, 0.046, 0.14, 0.013, x, 0.504, face * 0.144, -face * 0.4);
@@ -337,7 +337,7 @@ function vest(torso, c, team, color, width) {
       const y = 0.34 - i * 0.052;
       vest.panel(trim, 0.306, 0.03, 0.025, 0, y, side * 0.147);
       for (const x of [-0.113, -0.057, 0, 0.057, 0.113])
-        vest.panel(color, 0.047, 0.028, 0.006, x, y, side * 0.16);
+        vest.panel(i ? canvas : binding, 0.047, 0.028, 0.006, x, y, side * 0.16);
     }
   }
   patch(torso, team);
@@ -383,7 +383,7 @@ function vest(torso, c, team, color, width) {
     vest.panel(color, 0.016, 0.014, 0.006, x, 0.196, z);
   }
   fittings.fit(torso, hardware);
-  vest.fit(torso);
+  vest.fit(torso, combatCloth);
 }
 
 // Model the shirt collar separately so the visible neck flares toward the
@@ -399,7 +399,7 @@ function collar(top, c) {
     if (pos.getZ(i) < 0) pos.setZ(i, pos.getZ(i) - Math.exp(-8000 * a * a) * 0.005);
   }
   neck.computeVertexNormals();
-  top.add(neck, c.skin);
+  top.add(neck, shade(c.skin, 0.69));
   const lapel = shaped([[0.568, 0.109, 0.097, 0, 0.58], [0.607, 0.103, 0.092, 0, 0.85],
     [0.632, 0.093, 0.086, 0.004, 1], [0.641, 0.094, 0.088, 0.005, 0.73],
     [0.649, 0.088, 0.083, 0.006, 0.88], [0.647, 0.075, 0.068, 0.006, 0.53]], 1, 24);
@@ -448,6 +448,27 @@ function uniform(torso, c, color, width) {
     top.add(new THREE.CylinderGeometry(0.038, 0.035, 0.046, 16), 0x8e4f27, -0.186, 0.201, -0.14);
   }
   top.fit(torso);
+  if (c.id === 'manager' || c.id === 'sales') return;
+  // Overlapping cloth ridges gather beneath the jaw and dip at the chest.
+  const scarf = new Garment();
+  const folds = shaped([
+    [0.546, 0.095, 0.111, 0, 0.59, 0.016], [0.569, 0.109, 0.126, 0, 0.95, 0.012],
+    [0.58, 0.106, 0.112, 0, 0.46, 0.014], [0.604, 0.11, 0.121, 0, 1, -0.016],
+    [0.616, 0.104, 0.107, 0, 0.54, -0.014], [0.639, 0.106, 0.109, 0, 0.91, 0.009],
+    [0.652, 0.095, 0.095, 0, 0.56, 0.01], [0.663, 0.096, 0.099, 0, 0.95, -0.008],
+    [0.679, 0.081, 0.079, 0, 0.62], [0.677, 0.065, 0.066, 0, 0.35],
+  ], 0.92, 36);
+  const positions = folds.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    const z = positions.getZ(i);
+    const front = Math.max(0, -z);
+    const drape = 1 - THREE.MathUtils.smoothstep(positions.getY(i), 0.56, 0.665);
+    positions.setZ(i, z * (1 + drape * 0.32));
+    positions.setY(i, positions.getY(i) - 3.5 * front * front);
+  }
+  folds.computeVertexNormals();
+  scarf.add(folds, c.id === 'intern' ? 0x54583f : 0x414344);
+  scarf.fit(torso, combatCloth);
 }
 
 // Small equipment variants attach to existing bones. They never alter hit
@@ -509,7 +530,7 @@ function makeBody(c, team) {
     trousers.panel(TRIM, 0.022, 0.036, 0.085, s * 0.199, 0.09, -0.071, 0, s * 0.51);
   }
   trousers.panel(shade(c.pants, 0.65), 0.016, 0.098, 0.012, -0.01, 0.005, -0.119, -0.15);
-  trousers.fit(hips);
+  trousers.fit(hips, combatCloth);
   const torso = joint(hips, 'torso', 0, 0.08);
   uniform(torso, c, color, width);
   vest(torso, c, team, color, width);
