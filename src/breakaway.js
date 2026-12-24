@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CEILING, GRAVITY } from './props.js';
+import { GRAVITY } from './props.js';
 
 const MAX_BURSTS = 3;
 const LIFETIME = 4.5;
@@ -150,7 +150,6 @@ function step(piece, dt, colliders) {
     impact(piece, axis, side, b[axis] + side * radius);
   }
   if (p.y < extent.y) impact(piece, 'y', 1, 0);
-  if (p.y > CEILING - extent.y) impact(piece, 'y', -1, CEILING);
 
   if (velocity.y !== 0) {
     piece.rest = null;

@@ -451,3 +451,29 @@ test('only a host-swept rocket can cause an RPG breach, even when the shooter dr
   expect(host.welcome(a).broken).toEqual([0]);
   expect(messages.find(m => m.type === 'blast').p[2]).toBeCloseTo(-3.85, 1);
 });
+
+test('a dozer plows through live cover; wrecks eject drivers and return after two minutes', () => {
+  const { host, a, messages } = fixture();
+  Object.assign(host.world.bounds, { minX: -76, maxX: 76, minZ: -56, maxZ: 56 });
+  const wall = { id: 0, partId: 0, kind: 'concrete', hp: 150, x: -41, y: 1.5, z: 0, hx: 0.1, hy: 1.5, hz: 3 };
+  host.world.parts = [wall];
+  host.world.colliders.push(wall);
+  host.seed();
+  const v = host.driving.vehicles.get('dozer-1');
+  Object.assign(a, { x: v.x, z: v.z + 2 });
+  host.handle(a.id, { type: 'enter', id: v.id });
+  for (let i = 0; i < 45; i++) {
+    host.handle(a.id, { type: 'st', controls: { gas: 1, tool: true } });
+    host.tick(0.05);
+  }
+  expect(host.welcome(a).broken).toEqual([0]);
+  expect(v.tool).toBeGreaterThan(0.9);
+  expect(v.x).toBeGreaterThan(wall.x);
+  host.driving.hit(v.id, 2000, a);
+  expect(a.vehicle).toBeNull();
+  expect(messages.some(m => m.type === 'blast' && m.kind === 'vehicle')).toBe(true);
+  host.driving.step(119.9);
+  expect(v.health).toBe(0);
+  host.driving.step(0.1);
+  expect(v.health).toBe(1);
+});

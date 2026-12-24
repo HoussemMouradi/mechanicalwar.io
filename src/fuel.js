@@ -127,6 +127,8 @@ export class Fuel {
       const due = next + TIME_EPSILON;
       for (const [id, entry] of this.replacements) {
         if (entry.at > due) continue;
+        if (this.host.demolition?.occupied({ x: entry.x, y: TANK_HEIGHT / 2, z: entry.z,
+          hx: TANK_RADIUS, hy: TANK_HEIGHT / 2, hz: TANK_RADIUS })) continue;
         this.tanks.set(id, freshTank(entry));
         this.replacements.delete(id);
       }

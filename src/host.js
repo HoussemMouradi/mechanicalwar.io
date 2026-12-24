@@ -66,7 +66,7 @@ export class Host {
   }
 
   crush(c, vehicle, speed) {
-    const driver = this.players.get(vehicle.driver);
+    const driver = this.players.get(vehicle.owner);
     const power = vehicle.kind === 'car' ? 9 * speed : 135 + 35 * speed;
     return this.demolition.hit(c, power, driver, [vehicle.x, 1, vehicle.z]);
   }
@@ -85,7 +85,7 @@ export class Host {
 
   secondaryBlast(source, attacker, weapon, radius) {
     const origin = [source.x, 0.95, source.z];
-    this.emit({ type: 'blast', p: origin });
+    this.emit({ type: 'blast', p: origin, kind: weapon });
     const cover = this.world.colliders.filter(c => c.tankId !== source.id && c.vehicleId !== source.id);
     for (const t of this.players.values()) {
       if (!t.alive || (attacker && attacker.team === t.team && attacker !== t)) continue;
@@ -172,7 +172,6 @@ export class Host {
       case 'enter':
         if (p.alive && !p.propId && this.phase === 'live') {
           this.driving.enter(p, m.id);
-          if (p.vehicle) this.cancelUse(p);
         }
         break;
       case 'exit':
@@ -199,10 +198,10 @@ export class Host {
         if (!Object.hasOwn(WEAPONS, m.w) || m.w === 'plus') return;
         const w = WEAPONS[m.w];
         if (!p.alive || p.propId || this.phase !== 'live' || (w.slot === 1 && p.primary !== m.w)) return;
+        this.cancelUse(p);
         const vector = a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
         if (!vector(m.o) || !Array.isArray(m.e) || !m.e.length || m.e.length > (w.pellets || 1) || !m.e.every(vector)) return;
         if (w.rocket && !this.launchRocket(p, m)) return;
-        this.cancelUse(p);
         this.demolition.shoot(p, m);
         this.game.net.broadcast({ ...m, by: from }, from);
         if (from !== this.game.me.id) this.game.apply({ ...m, by: from });

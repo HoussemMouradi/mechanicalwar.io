@@ -19,7 +19,7 @@ export class District {
     this.game = game;
     this.vehicles = new Map();
     this.tanks = new Map();
-    this.burning = new Set();
+    this.burning = new Map();
     this.broken = new Set();
     this.breakaway = new Breakaway(game.scene, game.world.colliders);
     this.extra = [];
@@ -98,6 +98,10 @@ export class District {
         scene.add(mesh);
         this.vehicles.set(id, v = { mesh, name });
       }
+      if (!v.health && state.health) {
+        v.mesh.position.set(x, 0, z);
+        v.mesh.rotation.y = yaw;
+      }
       Object.assign(v, state);
       if (driver === me.id) me.vehicle = id;
       else if (remotes.has(driver)) remotes.get(driver).vehicle = id;
@@ -112,7 +116,7 @@ export class District {
       this.game.wep.reloadT = this.game.wep.charge = 0;
       this.game.mouse.left = false;
     }
-    const active = new Set();
+    const active = new Map();
     for (const [id, mesh] of this.tanks) if (!tanks.some(t => t.id === id)) {
       scene.remove(mesh);
       disposeTank(mesh);
@@ -129,7 +133,7 @@ export class District {
       if (burning) this.burn(active, id, vec(x, 1.55, z), 0.56);
     }
     for (const f of fires) this.burn(active, f.id, vec(f.x, f.y, f.z), f.radius);
-    for (const id of this.burning) if (!active.has(id)) {
+    for (const id of this.burning.keys()) if (!active.has(id)) {
       fx.extinguish(id);
       audio.stopBurning(id);
     }
@@ -138,9 +142,8 @@ export class District {
   }
 
   burn(active, id, pos, radius) {
-    active.add(id);
+    active.set(id, { pos, radius });
     this.game.fx.burn(id, pos, radius);
-    audio.burning(id, pos, radius);
   }
 
   breakup(victim, source) {
@@ -181,6 +184,7 @@ export class District {
 
   update(dt) {
     this.breakaway.update(dt);
+    for (const [id, { pos, radius }] of this.burning) audio.burning(id, pos, radius);
     const { me } = this.game;
     for (const v of this.vehicles.values()) {
       const { position, rotation } = v.mesh, blend = 1 - Math.exp(-dt * 22);

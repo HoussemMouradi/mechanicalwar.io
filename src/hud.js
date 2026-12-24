@@ -24,8 +24,8 @@ export class Hud {
     c.width = (b.maxX - b.minX) * s; c.height = (b.maxZ - b.minZ) * s;
     const x = c.getContext('2d');
     x.fillStyle = 'rgba(40,48,58,.9)'; x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = 'rgba(255,122,26,.18)'; x.fillRect(0, 0, 12 * s, c.height);
-    x.fillStyle = 'rgba(47,140,255,.18)'; x.fillRect(c.width - 12 * s, 0, 12 * s, c.height);
+    x.fillStyle = 'rgba(255,122,26,.18)'; x.fillRect((-40 - b.minX) * s, (-28 - b.minZ) * s, 12 * s, 56 * s);
+    x.fillStyle = 'rgba(47,140,255,.18)'; x.fillRect((28 - b.minX) * s, (-28 - b.minZ) * s, 12 * s, 56 * s);
     for (const r of this.world.radar) {
       x.fillStyle = r.glass ? 'rgba(140,200,255,.55)' : r.tall ? 'rgba(210,218,228,.95)' : 'rgba(120,132,146,.9)';
       x.fillRect((r.x - r.hx - b.minX) * s, (r.z - r.hz - b.minZ) * s, r.hx * 2 * s, r.hz * 2 * s);

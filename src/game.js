@@ -1354,6 +1354,11 @@ export class Game {
       case 'blast': {
         const pos = new THREE.Vector3(...msg.p);
         this.fx.explosion(pos);
+        if (msg.kind) {
+          const tank = msg.kind === 'tank';
+          this.fx.fracture(pos, tank ? v3().set(0.96, 1.8, 0.96) : v3().set(2, 1.6, 4), tank ? 'tank' : 'metal', pos);
+          audio.fracture(pos, tank ? 'tank' : 'metal');
+        }
         audio.explosion(pos);
         const d = pos.distanceTo(this.camera.position);
         this.shake = Math.max(this.shake, Math.max(0, 0.08 - d * 0.004));
