@@ -13,7 +13,7 @@ const PEER_OPTS = {
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Only the first browser owns the shared v8 id. A guest needs a unique peer
+// Only the first browser owns the shared v9 id. A guest needs a unique peer
 // id, but generating one here avoids a second HTTP round trip to /peerjs/id.
 function guestId() {
   return 'mw-guest-' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');

@@ -1,3 +1,4 @@
+import { contact } from './driving.js';
 import { District } from './district.js';
 import { propBox } from './demolition.js';
 import * as THREE from 'three';
@@ -224,7 +225,7 @@ export class Game {
     if (this.role === 'offline') return this.hud.netBadge('OFFLINE · SOLO');
     if (!this.ready) return this.hud.netBadge('CONNECTING');
     const role = this.role === 'client' ? 'ONLINE' : this.discoverable ? 'HOST' : 'RECONNECTING';
-    const room = this.net.lan ? 'LAN' : 'V8';
+    const room = this.net.lan ? 'LAN' : 'V9';
     this.hud.netBadge(room + ' · ' + role + ' · ' + (1 + this.remotes.size) + '/' + (2 * TEAM_LIMIT));
   }
 
@@ -1128,7 +1129,7 @@ export class Game {
     const m = this.me;
     switch (msg.type) {
       case 'district': this.district.sync(msg.district); break;
-      case 'demolition': this.district.demolish(msg.changes); break;
+      case 'demolition': this.district.demolish(msg.changes, msg.dents); break;
       case 'dismount':
         if (msg.id === m.id) {
           m.vehicle = null;
@@ -1254,7 +1255,13 @@ export class Game {
         break;
       }
       case 'dmg': {
+        if (msg.shove && msg.by === m.id) this.hud.hitmarker(false);
         if (msg.t === m.id) {
+          if (msg.shove && msg.hp > 0) {
+            m.vel.fromArray(msg.shove);
+            m.onGround = false;
+            this.shake = Math.max(this.shake, 0.075);
+          }
           m.hp = msg.hp;
           this.hud.setHp(m.hp);
           audio.hurt();
@@ -1472,7 +1479,11 @@ export class Game {
 
   overlaps(x, y, z, h) {
     for (const c of this.world.colliders) {
-      if (Math.abs(x - c.x) < RADIUS + c.hx && Math.abs(z - c.z) < RADIUS + c.hz && y < c.y + c.hy - 1e-4 && y + h > c.y - c.hy + 1e-4) return c;
+      if (Math.abs(x - c.x) >= RADIUS + c.hx || Math.abs(z - c.z) >= RADIUS + c.hz ||
+          y >= c.y + c.hy - 1e-4 || y + h <= c.y - c.hy + 1e-4) continue;
+      if (!c.hull) return c;
+      const hit = contact(c.hull, { x, z, hx: RADIUS, hz: RADIUS });
+      if (hit) return { ...c, hit };
     }
     return null;
   }
@@ -1537,10 +1548,18 @@ export class Game {
       if (wasGround && rise > 0 && rise <= STEP && !this.overlaps(m.pos.x, top + 0.001, m.pos.z, h)) { m.pos.y = top + 0.001; return true; }
       return false;
     };
+    const separate = ({ x, z, depth }) => {
+      m.pos.x -= x * (depth + 0.001);
+      m.pos.z -= z * (depth + 0.001);
+      const inward = Math.max(0, x * m.vel.x + z * m.vel.z);
+      m.vel.x -= x * inward;
+      m.vel.z -= z * inward;
+    };
     m.pos.x += m.vel.x * dt;
     let c;
     while ((c = this.overlaps(m.pos.x, m.pos.y, m.pos.z, h))) {
       if (stepUp(c)) continue;
+      if (c.hit) { separate(c.hit); break; }
       m.pos.x = m.pos.x > c.x ? c.x + c.hx + RADIUS + 1e-3 : c.x - c.hx - RADIUS - 1e-3;
       m.vel.x = 0;
       break;
@@ -1548,6 +1567,7 @@ export class Game {
     m.pos.z += m.vel.z * dt;
     while ((c = this.overlaps(m.pos.x, m.pos.y, m.pos.z, h))) {
       if (stepUp(c)) continue;
+      if (c.hit) { separate(c.hit); break; }
       m.pos.z = m.pos.z > c.z ? c.z + c.hz + RADIUS + 1e-3 : c.z - c.hz - RADIUS - 1e-3;
       m.vel.z = 0;
       break;

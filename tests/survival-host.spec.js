@@ -545,3 +545,110 @@ test('a tank blast ignites its neighbor and both return on separate timers', () 
   host.fuel.step(3);
   expect(host.fuel.tanks.get(second.id).burning).toBe(false);
 });
+
+for (const kind of ['car', 'dozer', 'loader']) {
+  test(`${kind} can win the round with a run-over without hitting teammates`, () => {
+    const { host, a, b, friend, messages } = fixture();
+    Object.assign(host.world.bounds, { minX: -76, maxX: 76, minZ: -56, maxZ: 56 });
+    const v = host.driving.vehicles.get(kind + '-1');
+    Object.assign(a, { x: v.x, z: v.z + 2 });
+    Object.assign(friend, { x: v.x + 6, z: v.z });
+    Object.assign(b, { x: v.x + 13, z: v.z });
+    host.handle(a.id, { type: 'enter', id: v.id });
+    host.score[1] = 29;
+    for (let i = 0; i < 50; i++) {
+      host.handle(a.id, { type: 'st', controls: { gas: 1 } });
+      host.driving.step(0.05);
+    }
+    expect(friend.hp).toBe(100);
+    expect(b.alive).toBe(false);
+    expect(a.kills).toBe(1);
+    expect(host.score[1]).toBe(30);
+    expect(messages.filter(m => m.type === 'kill')).toMatchObject([{ k: a.id, v: b.id, w: 'runover' }]);
+    expect(messages.find(m => m.type === 'match')).toMatchObject({ phase: 'end', winner: 1 });
+  });
+}
+
+test('only closing speed causes a shove, once per contact, including reverse', () => {
+  const { host, a, b, messages } = fixture();
+  const v = host.driving.vehicles.get('garage');
+  Object.assign(v, { owner: a.id, vx: 17, vz: 0 });
+  Object.assign(b, { x: v.x, z: v.z - v.hz - 0.2 });
+  host.driving.pedestrians(v);
+  expect(b.hp).toBe(100);
+  v.vx = 0;
+  v.vz = -4;
+  b.y = v.height;
+  host.driving.pedestrians(v);
+  expect(b.hp).toBe(100);
+  b.y = 0;
+  host.driving.pedestrians(v);
+  host.driving.pedestrians(v);
+  expect(b.hp).toBeLessThan(100);
+  expect(b.hp).toBeGreaterThan(0);
+  const hits = messages.filter(m => m.type === 'dmg');
+  expect(hits).toHaveLength(1);
+  expect(hits[0].shove[2]).toBeLessThan(0);
+  expect(hits[0].shove[1]).toBeGreaterThan(0);
+});
+
+test('shots dent freight, then a ram folds the entire stack until the footprint clears', () => {
+  const { host, a, b, messages } = fixture();
+  const base = { id: 0, partId: 0, kind: 'metal', container: true, hp: 210, x: 0, y: 1.3, z: -6, hx: 3.05, hy: 1.3, hz: 1.22 };
+  host.world.parts = [base, { ...base, id: 1, partId: 1, y: 3.9, supports: [0] }];
+  host.world.colliders.push(base);
+  host.seed();
+  host.handle(a.id, { type: 'fire', w: 'glock', o: [0, 1.64, 0], e: [[1, 1, -4.78]] });
+  host.demolition.step(0);
+  const { dents, broken } = host.welcome(b);
+  expect(broken).toEqual([]);
+  expect(dents).toMatchObject([[0, { axis: 'z', sign: 1 }]]);
+  expect(dents[0][1].offset).toBeCloseTo(1 / 3.05);
+  expect(dents[0][1].amount).toBeGreaterThan(0);
+  expect(messages.find(m => m.type === 'demolition').dents).toEqual(dents);
+  const v = host.driving.vehicles.get('garage');
+  Object.assign(v, { x: 0, z: -4, owner: a.id });
+  expect(host.crush(base, v, 17, 0, 1)).toBe(true);
+  expect(host.welcome(b).broken).toEqual([0, 1]);
+  expect(host.welcome(b).dents.map(([, d]) => d.amount)).toEqual([1, 1]);
+  host.demolition.step(120);
+  expect(host.welcome(b).broken).toEqual([0, 1]);
+  v.z = 12;
+  host.demolition.step(0.1);
+  expect(host.welcome(b).dents).toEqual([]);
+  expect(host.welcome(b).broken).toEqual([]);
+});
+
+test('a nudge tips furniture, a strong impact breaks it and carries the contents forward', () => {
+  for (const speed of [3, 14]) {
+    const { host, a } = fixture();
+    host.world.propSpots = [
+      { type: 'desk', x: 0, y: 0.375, z: 0, ry: 0 },
+      { type: 'mug', x: 0, y: 0.81, z: 0, ry: 0 },
+    ];
+    host.seed();
+    const v = host.driving.vehicles.get('garage');
+    v.owner = a.id;
+    host.crush({ propId: 'p0' }, v, speed, -1, 0);
+    expect(host.props.get('p0').state).toBe(speed === 3 ? 'fly' : 'broken');
+    expect(host.props.get('p1').state).toBe('fly');
+    if (speed === 14) expect(host.props.get('p1').vx).toBeGreaterThan(5);
+  }
+});
+
+test('a dented container repairs only when clear and regains its full strength', () => {
+  const { host, a, b } = fixture();
+  const box = { id: 0, partId: 0, kind: 'metal', container: true, hp: 210, x: 5, y: 1.3, z: 7, hx: 1.22, hy: 1.3, hz: 3.05 };
+  host.world.parts = [box];
+  host.seed();
+  const d = host.demolition;
+  d.hit(box, 140, a, [0, 1, 7]);
+  Object.assign(b, { x: 5, z: 7 });
+  d.step(120);
+  expect(host.welcome(a).dents).toMatchObject([[0, { axis: 'x', sign: -1 }]]);
+  b.x = 0;
+  d.step(1);
+  expect(host.welcome(a).dents).toEqual([]);
+  expect(d.hit(box, 100, a, [10, 1, 7])).toBe(false);
+  expect(host.welcome(a).dents).toMatchObject([[0, { axis: 'x', sign: 1 }]]);
+});

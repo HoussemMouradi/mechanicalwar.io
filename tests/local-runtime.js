@@ -4,6 +4,8 @@ const path = require('node:path');
 // Use exactly the pinned runtime from the import map, without depending on CDN
 // availability. The shipped static site retains its regular CDN import map.
 async function localRuntime(context) {
+  await context.route('https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js', route =>
+    route.fulfill({ path: path.join(path.dirname(require.resolve('cannon-es')), 'cannon-es.js'), contentType: 'text/javascript' }));
   const root = path.resolve(path.dirname(require.resolve('three')), '..');
   await context.route('https://cdn.jsdelivr.net/npm/three@0.160.0/**', route => {
     const rel = route.request().url().split('/three@0.160.0/')[1];

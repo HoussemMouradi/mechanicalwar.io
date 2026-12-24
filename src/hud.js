@@ -4,7 +4,11 @@ import { SUPPLIES } from './survival.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-export const weaponLabel = w => (w?.startsWith('prop:') ? PROPS[w.slice(5)]?.name : WEAPONS[w]?.name || SUPPLIES[w]?.name) || w || '?';
+export function weaponLabel(w) {
+  if (w === 'runover') return 'Run over';
+  const name = w?.startsWith('prop:') ? PROPS[w.slice(5)]?.name : WEAPONS[w]?.name || SUPPLIES[w]?.name;
+  return name || w || '?';
+}
 
 export class Hud {
   constructor(world) {
@@ -46,7 +50,7 @@ export class Hud {
     ctx.translate(-me.pos.x, -me.pos.z);
     ctx.drawImage(this.radarImg, b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
     ctx.fillStyle = 'rgba(152,165,178,.93)';
-    for (const b of this.world.colliders) if (b.propId && b.hx > 0.5) {
+    for (const b of this.world.colliders) if (b.propId && Math.max(b.hx, b.hz) > 0.5) {
       ctx.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
     }
     for (const b of this.world.colliders) {

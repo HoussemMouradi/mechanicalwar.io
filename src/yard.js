@@ -220,9 +220,10 @@ export function buildYard({ M, solid, trim, deco, prop, trs }) {
   function container(x, z, alongX, stacked, blue) {
     const w = alongX ? 6.1 : 2.44;
     const d = alongX ? 2.44 : 6.1;
-    solid(x, 0, z, w, 2.6, d, blue ? Y.marine : Y.freight, { kind: 'metal' });
+    const shell = { kind: 'metal', hp: 210, container: true };
+    const base = solid(x, 0, z, w, 2.6, d, blue ? Y.marine : Y.freight, shell);
     if (stacked) {
-      solid(x, 2.6, z, w, 2.6, d, blue ? Y.freight : Y.marine, { kind: 'metal', radar: false });
+      solid(x, 2.6, z, w, 2.6, d, blue ? Y.freight : Y.marine, { ...shell, radar: false, supports: [base] });
     }
   }
   function barricade(x, z, alongX) {

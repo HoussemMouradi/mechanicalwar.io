@@ -18,6 +18,15 @@ function orient(v, yaw) {
   v.az = Math.abs(v.sin) * v.hx + Math.abs(v.cos) * v.hz;
 }
 
+// Share the exact vehicle footprint with client-side movement. The enclosing
+// AABB alone would push players clear of a diagonal hit before it registers.
+export function footprint({ kind, x, z, yaw }) {
+  const { hx, hz, height } = TYPES[kind];
+  const box = { x, z, hx, hz, height };
+  orient(box, yaw);
+  return box;
+}
+
 function create(spot) {
   const { id, kind, x, z, yaw } = spot;
   const v = {
@@ -31,7 +40,7 @@ function create(spot) {
 
 // Separating axes of two rectangles. World colliders have zero yaw. Return
 // the shortest translation normal pointing out of b, preserving tangent speed.
-function contact(a, b) {
+export function contact(a, b) {
   const dx = a.x - b.x, dz = a.z - b.z;
   if (Math.abs(dx) >= a.ax + (b.ax ?? b.hx) || Math.abs(dz) >= a.az + (b.az ?? b.hz)) return null;
   const cos = b.cos ?? 1, sin = b.sin ?? 0;
@@ -67,6 +76,7 @@ function drive(v, dt) {
   const speed = forward(v);
   const turn = v.kind === 'dozer' ? 1 : clamp(speed / 5, -1, 1);
   const yawRate = v.spin + v.steer * v.turn * turn * (brake ? 1.3 : 1);
+  v.yawRate = yawRate;
   orient(v, v.yaw + yawRate * dt);
   v.spin *= Math.exp(-4 * dt);
   if (Math.abs(v.spin) < 0.01) v.spin = 0;
@@ -229,11 +239,12 @@ export class Driving {
         ? 4 * v.controls.gas * Math.max(0, nx * v.sin + nz * v.cos) : 0;
       const pivot = v.kind === 'dozer' ? Math.abs(v.steer) * v.hz : 0;
       const impact = Math.max(speed, push, pivot);
-      if (impact > 0 && this.host.crush(c, v, impact)) {
+      if (impact > 0 && this.host.crush(c, v, impact, nx, nz)) {
         // The host may defer rebuilding its collision array until after step().
         this.cleared.add(c);
         if (!v.health) return;
-        const cost = (c.partId != null ? 0.32 : 0.1) / v.mass;
+        const resistance = c.container ? 0.95 : c.kind === 'glass' ? 0.04 : c.partId != null ? 0.32 : 0.1;
+        const cost = resistance / v.mass;
         v.vx += nx * speed * cost;
         v.vz += nz * speed * cost;
         this.crash(v, x, z, speed);
@@ -306,18 +317,30 @@ export class Driving {
       v.hits.clear();
       return;
     }
-    const speed = Math.hypot(v.vx, v.vz);
     const target = { hx: 0.3, hz: 0.3 };
     for (const p of this.host.players.values()) {
       target.x = p.x;
       target.z = p.z;
-      if (!p.alive || p.vehicle != null || p.team === driver.team || p.y >= v.height || !contact(v, target)) {
+      const n = p.alive && p.vehicle == null && p.team !== driver.team && p.y < v.height && contact(v, target);
+      if (!n) {
         v.hits.delete(p.id);
         continue;
       }
-      if (speed < 2 || v.hits.has(p.id)) continue;
+      // Include the sweep of a turning blade. Only motion into the target
+      // counts, so running alongside a fast car is not a full-speed hit.
+      const turn = v.yawRate || 0;
+      const vx = v.vx + turn * (p.z - v.z), vz = v.vz - turn * (p.x - v.x);
+      const speed = -(vx * n.x + vz * n.z);
+      if (speed < 1.5 || v.hits.has(p.id)) continue;
       v.hits.add(p.id);
-      this.host.damage(p, speed * (v.kind === 'car' ? 10 : 20), driver, 'vehicle', false);
+      const damage = speed ** 2 * Math.sqrt(v.mass);
+      const kick = Math.min(speed * 1.1, 12);
+      const shove = [-n.x * kick, Math.min(4, 1 + speed * 0.3), -n.z * kick];
+      this.host.damage(p, damage, driver, 'runover', false, undefined, shove);
+      this.crash(v, p.x, p.z, speed);
+      const loss = 0.08 / (v.mass + 0.08) * speed;
+      v.vx += n.x * loss;
+      v.vz += n.z * loss;
     }
   }
 
@@ -359,7 +382,7 @@ export class Driving {
       for (const v of fleet) {
         v.speed = moving(v) ? forward(v) : 0;
         if (!moving(v) && v.driver == null) v.owner = null;
-        if (moving(v) || v.hits.size) this.pedestrians(v);
+        if (moving(v) || v.yawRate || v.hits.size) this.pedestrians(v);
         if (v.driver != null) sync(this.host.players.get(v.driver), v);
       }
     }

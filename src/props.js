@@ -415,6 +415,43 @@ export function carryView(type, variant, sleeve) {
   return vm;
 }
 
+// Group the original model by breakable joints before its materials are
+// merged. Templates share buffers with all later copies of the same finish.
+const assemblies = new Map();
+export function furniturePieces(type, variant) {
+  if (type !== 'chair' && type !== 'desk') return [];
+  const key = type + ':' + (variant % finishes[type]);
+  if (!assemblies.has(key)) {
+    const groups = new Map();
+    const source = model(type, variant % finishes[type]);
+    for (const child of [...source.children]) {
+      const { x, y, z } = new THREE.Box3().setFromObject(child).getCenter(new THREE.Vector3());
+      let joint;
+      if (type === 'desk') {
+        if (y > 0.42) joint = 'lamp';
+        else if (y > 0.295 || Math.abs(x) < 0.35) joint = 'worktop';
+        else if (Math.abs(x) > 0.69) joint = x < 0 ? 'left-leg' : 'right-leg';
+        else joint = x < 0 ? 'drawers' : 'tower';
+      } else {
+        joint = y < -0.11 ? 'base' : z < -0.17 && y > 0 ? 'back' : 'seat';
+      }
+      if (!groups.has(joint)) groups.set(joint, new THREE.Group());
+      groups.get(joint).add(child);
+    }
+    const pieces = [];
+    for (const [name, group] of groups) {
+      const mesh = compactProp(group);
+      mesh.name = name;
+      const box = new THREE.Box3().setFromObject(mesh, true);
+      const center = box.getCenter(new THREE.Vector3());
+      for (const child of mesh.children) child.position.sub(center);
+      pieces.push({ mesh, center, size: box.getSize(new THREE.Vector3()) });
+    }
+    assemblies.set(key, pieces);
+  }
+  return assemblies.get(key);
+}
+
 // Merges a prop's parts into one mesh per material to keep draw calls low.
 export function compactProp(group) {
   if (batched.has(group)) return group;
