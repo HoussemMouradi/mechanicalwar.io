@@ -9,7 +9,7 @@ const profile = loadProfile();
 let game = null;
 
 if (document.documentElement.hasAttribute('data-lan')) $('play').querySelector('small').textContent = 'Enter LAN match';
-const menu = new Menu(profile, startGame);
+const menu = new Menu(profile, startGame, QUALITY[settings.quality]);
 window.mw = { get game() { return game; }, menu, settings };
 
 function startGame(p) {

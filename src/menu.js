@@ -2,16 +2,17 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CHARACTERS, TEAMS, FAKE_TEAM, WEAPONS, charById } from './config.js';
 import { CharacterRig } from './characters.js';
+import { renderPixelRatio } from './graphics.js';
 import { audio } from './audio.js';
 
 const $ = id => document.getElementById(id);
 
 export class Menu {
-  constructor(profile, onPlay) {
+  constructor(profile, onPlay, quality) {
     this.profile = profile;
     this.onPlay = onPlay;
     this.running = true;
-    this.initPreview();
+    this.initPreview(quality);
     this.renderChars();
     this.bind();
     this.selectTeam(profile.team, true);
@@ -21,13 +22,13 @@ export class Menu {
     requestAnimationFrame(this.loop);
   }
 
-  initPreview() {
+  initPreview(quality) {
     const canvas = $('preview');
-    const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality.aa, alpha: true });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.62;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = quality.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -42,7 +43,7 @@ export class Menu {
     const key = new THREE.DirectionalLight(0xffedd7, 3.2);
     key.position.set(-2.5, 3.65, 2.9);
     key.target.position.set(0, 1.25, 0);
-    key.castShadow = true;
+    key.castShadow = quality.shadows;
     key.shadow.mapSize.set(1024, 1024);
     Object.assign(key.shadow.camera, { left: -1.1, right: 1.1, top: 1.1, bottom: -1.1, near: 1, far: 8 });
     key.shadow.bias = -0.0002;
@@ -57,9 +58,10 @@ export class Menu {
     this.turn = 0;
     this.previewType = 'm4a4';
     this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const previewBudget = { ...quality, maxPixels: Math.min(quality.maxPixels, 2400000) };
     this.resize = () => {
       const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
-      const ratio = Math.min(devicePixelRatio, 1.75, Math.sqrt(2400000 / (w * h)));
+      const ratio = renderPixelRatio(previewBudget, w, h, Math.min(devicePixelRatio, 1.75));
       renderer.setDrawingBufferSize(w, h, ratio);
       this.camera.aspect = w / h;
       this.camera.position.set(0, 1.53, Math.max(2.52, 2.92 / this.camera.aspect));
