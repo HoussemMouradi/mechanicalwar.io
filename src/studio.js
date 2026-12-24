@@ -180,7 +180,7 @@ function roomPanel(kind) {
   }, { roughness: 0.45, emissive: 0x09131a });
 }
 
-export function dressOffice({ M, deco, trim, prop, trs }) {
+export function dressOffice({ M, deco, trim, prop, trs, wallPrint }) {
   const panel = (mat, x, y, z, w, h, angle = 0) => {
     const dx = Math.sin(angle), dz = Math.cos(angle);
     deco(beveledBoxGeo(w + 0.072, h + 0.072, 0.042, 0.014), M.frame, trs(x, y, z, 0, angle), false);
@@ -191,9 +191,13 @@ export function dressOffice({ M, deco, trim, prop, trs }) {
   // Timber and warm pendants under the cafe canopy.
   for (let j = -21; j <= 21; j++) trim(j % 3 ? M.wood : M.darkWood, -14.75 + j * 0.148, 1.69, 15.14, 0.094, 3.24, 0.09);
   panel(roomPanel('coffee'), -14.75, 1.783, 15.222, 3.56, 1.78);
-  for (const y of [0.263, 3.082]) trim(amber, -14.75, y, 15.195, 6.29, 0.016, 0.016);
-  trim(M.darkWood, -15, 3.325, 21.5, 5.2, 0.13, 1.74);
-  for (let j = -6; j <= 6; j++) trim(M.wood, -15, 3.234, 21.5 + j * 0.132, 5.27, 0.119, 0.062);
+  for (const y of [0.263, 3.082]) for (const dx of [-2.2, 0, 2.2]) {
+    trim(amber, -14.75 + dx, y, 15.195, dx ? 1.9 : 2.5, 0.016, 0.016);
+  }
+  for (const x of [-16.3, -13.7]) {
+    trim(M.darkWood, x, 3.325, 21.5, 2.6, 0.13, 1.74);
+    for (let j = -6; j <= 6; j++) trim(M.wood, x, 3.234, 21.5 + j * 0.132, 2.6, 0.119, 0.062);
+  }
   for (const x of [-16.5, -15, -13.5]) {
     trim(M.blackPlastic, x, 2.804, 21.5, 0.018, 0.75, 0.018);
     deco(new THREE.CylinderGeometry(0.073, 0.255, 0.205, 24), M.frame, trs(x, 2.39, 21.5), false);
@@ -241,13 +245,16 @@ export function dressOffice({ M, deco, trim, prop, trs }) {
   // Wayfinding and repeating pin lights across both sides of the atrium.
   for (const s of [-1, 1]) {
     const x = s * 14.75, accent = s < 0 ? M.orangeTrim : M.blueTrim;
-    trim(M.accentWall, x, 1.664, 14.853, 6.96, 3.127, 0.081);
+    for (const dx of [-2.365, 0, 2.365]) {
+      const w = dx ? 2.23 : 2.5;
+      trim(M.accentWall, x + dx, 1.664, 14.853, w, 3.127, 0.081);
+      trim(s < 0 ? amber : ice, x + dx, 2.939, 14.711, w, 0.024, 0.034);
+      trim(accent, x + dx, 0.266, 14.712, w, 0.042, 0.044);
+    }
     for (let j = -18; j <= 18; j++) trim(M.frame, x + 0.18 * j, 1.7, 14.77, 0.066, 3.014, 0.11);
     panel(roomPanel(s < 0 ? 'coffee' : 'data'), x, 1.774, 14.669, 3.42, 1.71, Math.PI);
-    trim(s < 0 ? amber : ice, x, 2.939, 14.711, 6.53, 0.024, 0.034);
-    trim(accent, x, 0.266, 14.712, 6.53, 0.042, 0.044);
-    for (const z of [-17, 17]) {
-      panel(roomPanel(s < 0 ? 'lab' : 'club'), s * 39.799, 2.144, z, 3.274, 1.637, -s * Math.PI / 2);
+    for (const z of [-23, 23]) {
+      wallPrint(roomPanel(s < 0 ? 'lab' : 'club'), s * 39.775, 2.144, z, 3.274, 1.637, -s, M.frame);
     }
     for (let j = -4; j <= 4; j++) {
       const x = j * 6;
@@ -259,7 +266,7 @@ export function dressOffice({ M, deco, trim, prop, trs }) {
       }
     }
     for (let j = 0; j < 5; j++) {
-      const x = s * (0.328 + 0.445 * j);
+      const x = s * (2.96 + 0.445 * j);
       trim(M.greyPlastic, x, 0.478, 27.786, 0.418, 0.877, 0.096);
       trim(accent, x, 0.867, 27.722, 0.345, 0.043, 0.055);
       trim(M.darkMetal, x, 0.733, 27.712, 0.124, 0.035, 0.055);

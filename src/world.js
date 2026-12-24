@@ -1,14 +1,16 @@
+import { buildYard } from './yard.js';
 import * as THREE from 'three';
 import { buildAtrium, hangingGarden, polishAisle, HALL } from './atrium.js';
 import { dressOffice } from './studio.js';
-import { hatchback, overdrive } from './motors.js';
+import { overdrive } from './motors.js';
 import { materials, TEX } from './textures.js';
 import { StaticBatch, boxGeo, beveledBoxGeo, planeGeo, trs } from './geometry.js';
 import { PROPS } from './config.js';
 
 export const WALL_H = 3.4;
 const DOOR_H = 2.3;
-export const BOUNDS = { minX: -40, maxX: 40, minZ: -28, maxZ: 28 };
+export const BOUNDS = { minX: -76, maxX: 76, minZ: -56, maxZ: 56 };
+const DURABILITY = { glass: 24, wood: 70, metal: 110, concrete: 150 };
 
 // Layout (top view, +x east, +z south):
 //   west  x<-28 : AUTO spawn (automotive garage)      east x>28 : DJB spawn
@@ -19,7 +21,8 @@ export function buildWorld(scene, quality) {
   const M = materials();
   const xs = [-36, -31, -26, -20, -15, -10, -3, 3, 10, 15, 20, 26, 31, 36];
   const zs = [-25, -20, -10, -4, 4, 10, 20, 25];
-  const batch = new StaticBatch();
+  const parts = [];
+  const batch = new StaticBatch(ownerAt);
   const colliders = [], radar = [], gunSpots = [], propSpots = [];
   const root = new THREE.Group();
   root.name = 'world';
@@ -41,13 +44,42 @@ export function buildWorld(scene, quality) {
 
   // Baked contact occlusion remains visible with dynamic shadows disabled. It is
   // static, batched and confined to the floor, so low/mobile adds no light passes.
-  function groundShadow(x, z, w, d, ry = 0) {
-    batch.add(planeGeo(w + 0.55, d + 0.55), M.contactShadow, trs(x, 0.012, z, -Math.PI / 2, 0, -ry), { cast: false, receive: false });
+  function groundShadow(x, z, w, d, ry = 0, partId) {
+    batch.add(planeGeo(w + 0.55, d + 0.55), M.contactShadow, trs(x, 0.012, z, -Math.PI / 2, 0, -ry), { cast: false, receive: false, partId });
+  }
+
+  // Snap decorative details to their supporting surface once at build time.
+  // Floor inlays and remote scenery are permanent. Structural meshes, glass,
+  // and fixtures spanning multiple supports can supply an explicit part ID.
+  function ownerAt(x, y, z) {
+    if (y < 0.01) return null;
+    let best = 1.5 ** 2, owner = null;
+    for (const p of colliders) {
+      const dx = Math.max(0, Math.abs(p.x - x) - p.hx);
+      const dz = Math.max(0, Math.abs(p.z - z) - p.hz);
+      if (dx * dx + dz * dz >= best) continue;
+      const dy = Math.max(0, Math.abs(p.y - y) - p.hy);
+      const dist = dx * dx + dy * dy + dz * dz;
+      if (dist >= best) continue;
+      owner = p.partId ?? null;
+      best = dist;
+      if (!best) break;
+    }
+    return owner;
   }
 
   function collider(x, y, z, hx, hy, hz, opts = {}) {
-    colliders.push({ x, y, z, hx, hy, hz, ...opts });
-    if (opts.radar !== false) radar.push({ x, z, hx, hz, tall: y + hy > 1.6, glass: !!opts.glass });
+    const c = { x, y, z, hx, hy, hz, ...opts };
+    if (c.kind === 'glass') c.glass = true;
+    if (!opts.indestructible && opts.partId == null) {
+      const kind = opts.kind || (c.glass ? 'glass' : 'metal');
+      c.partId = parts.length;
+      parts.push({ id: c.partId, x, y, z, hx, hy, hz, kind, hp: opts.hp ?? DURABILITY[kind] });
+      if (opts.supports) parts[c.partId].supports = opts.supports;
+    }
+    colliders.push(c);
+    if (opts.radar !== false) radar.push({ x, z, hx, hz, tall: y + hy > 1.6, glass: !!c.glass, partId: c.partId });
+    return opts.indestructible ? null : c.partId;
   }
 
   // A few extra vertices along painted walls support soft, baked light falloff.
@@ -79,25 +111,25 @@ export function buildWorld(scene, quality) {
     const finishEdge = h <= 0.15 && h >= 0.025 && w > 1 && d > 0.4 && [M.wood, M.darkWood, stone].includes(mat);
     const geo = mat === cardboard ? carton(w, h, d)
       : mat === M.drywall ? plaster(w, h, d, mat.userData.meters) : finishEdge ? beveledBoxGeo(w, h, d, Math.min(0.012, h * 0.25), mat.userData.meters || 0) : boxGeo(w, h, d, mat.userData.meters || 0);
-    batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false });
-    if (opts.collide !== false) collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, opts);
-    if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0);
+    let partId = opts.indestructible ? null : opts.partId;
+    if (opts.collide !== false) {
+      let kind = 'metal';
+      if (mat === M.glass || opts.glass) kind = 'glass';
+      else if ([M.drywall, M.concrete, stone, M.accentWall].includes(mat)) kind = 'concrete';
+      else if ([M.wood, M.darkWood, cardboard, M.fabric, M.leather].includes(mat)) kind = 'wood';
+      partId = collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, { kind, ...opts });
+    }
+    batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false, partId });
+    if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0, partId);
+    return partId;
   }
 
-  function deco(geo, mat, matrix, cast = true) { batch.add(geo, mat, matrix, { cast }); }
+  function deco(geo, mat, matrix, cast = true, partId) { batch.add(geo, mat, matrix, { cast, partId }); }
 
   // All architectural trim goes straight into the static batch, outside the
   // collision, pickup and radar paths.
-  function trim(mat, x, y, z, w, h, d) {
-    deco(boxGeo(w, h, d, mat.userData.meters || 0), mat, trs(x, y, z), false);
-  }
-
-  // Stamps a prop-style group as static scenery (no physics).
-  function stamp(group, x, y, z, ry = 0) {
-    group.position.set(x, y, z);
-    group.rotation.y = ry;
-    group.updateMatrixWorld(true);
-    group.traverse(o => { if (o.isMesh) batch.add(o.geometry, o.material, o.matrixWorld); });
+  function trim(mat, x, y, z, w, h, d, partId) {
+    deco(boxGeo(w, h, d, mat.userData.meters || 0), mat, trs(x, y, z), false, partId);
   }
 
   function prop(type, x, surfaceY, z, ry = 0, variant = 0) {
@@ -120,80 +152,92 @@ export function buildWorld(scene, quality) {
     return out;
   }
 
+  function panels(a, b, width = 2.5) {
+    const count = Math.ceil((b - a) / width);
+    const len = (b - a) / count;
+    return Array.from({ length: count }, (_, i) => ({ mid: a + len * (i + 0.5), len }));
+  }
+
   // axis 'x': wall runs along x at z=fixed. axis 'z': runs along z at x=fixed.
-  function wall(axis, fixed, from, to, gaps = [], mat = M.drywall, t = 0.2) {
-    for (const s of segments(from, to, gaps)) {
-      const len = s.b - s.a, mid = (s.a + s.b) / 2;
-      const px = axis === 'x' ? mid : fixed, pz = axis === 'x' ? fixed : mid;
-      const w = axis === 'x' ? len : t, d = axis === 'x' ? t : len;
-      if (s.gap) {
-        solid(px, DOOR_H, pz, w, WALL_H - DOOR_H, d, mat, { radar: false });
-        for (const e of [s.a, s.b]) {
-          const fx = axis === 'x' ? e : fixed, fz = axis === 'x' ? fixed : e;
-          solid(fx, 0, fz, axis === 'x' ? 0.06 : t + 0.05, DOOR_H, axis === 'x' ? t + 0.05 : 0.06, M.frame, { collide: false });
+  function wall(axis, fixed, from, to, gaps = [], mat = M.drywall, t = 0.2, opts = {}) {
+    const alongX = axis === 'x';
+    for (const { a, b, gap } of segments(from, to, gaps)) {
+      if (gap && opts.garage) continue;
+      const width = gap || opts.indestructible ? b - a : 2.5;
+      for (const { mid, len } of panels(a, b, width)) {
+        const x = alongX ? mid : fixed, z = alongX ? fixed : mid;
+        const w = alongX ? len : t, d = alongX ? t : len;
+        if (gap) {
+          const id = solid(x, DOOR_H, z, w, WALL_H - DOOR_H, d, mat, { ...opts, radar: false });
+          trim(M.frame, x, DOOR_H - 0.03, z, alongX ? len : t + 0.05, 0.06, alongX ? t + 0.05 : len, id);
+          for (const edge of [a, b]) {
+            trim(M.frame, alongX ? edge : fixed, DOOR_H / 2, alongX ? fixed : edge,
+              alongX ? 0.06 : t + 0.05, DOOR_H, alongX ? t + 0.05 : 0.06);
+          }
+          continue;
         }
-        solid(px, DOOR_H - 0.06, pz, axis === 'x' ? len : t + 0.05, 0.06, axis === 'x' ? t + 0.05 : len, M.frame, { collide: false });
-      } else {
-        solid(px, 0, pz, w, WALL_H, d, mat);
-        solid(px, 0, pz, axis === 'x' ? len : t + 0.03, 0.1, axis === 'x' ? t + 0.03 : len, M.baseboard, { collide: false, cast: false });
-        // A recessed ceiling perimeter and floor/wall contact strip gives long
-        // corridors depth even on the low preset without changing collision.
-        solid(px, WALL_H - 0.09, pz, axis === 'x' ? len : t + 0.10, 0.07, axis === 'x' ? t + 0.10 : len, M.greyPlastic, { collide: false, cast: false });
-        if (len >= 13) groundShadow(px, pz, axis === 'x' ? len : 0.22, axis === 'x' ? 0.22 : len);
+        const id = solid(x, 0, z, w, WALL_H, d, mat, opts);
+        trim(M.baseboard, x, 0.05, z, alongX ? len : t + 0.03, 0.1, alongX ? t + 0.03 : len, id);
+        trim(M.greyPlastic, x, WALL_H - 0.055, z, alongX ? len : t + 0.10, 0.07, alongX ? t + 0.10 : len, id);
+        if (opts.garage) {
+          const side = Math.sign(fixed);
+          trim(M.accentWall, side * 39.83, 0.57, z, 0.057, 0.92, len, id);
+          trim(side < 0 ? M.orangeTrim : M.blueTrim, side * 39.83, 1.066, z, 0.068, 0.072, len, id);
+        }
       }
     }
   }
 
   function glassWall(axis, fixed, from, to, gaps = []) {
-    for (const s of segments(from, to, gaps)) {
-      const len = s.b - s.a, mid = (s.a + s.b) / 2;
-      const px = axis === 'x' ? mid : fixed, pz = axis === 'x' ? fixed : mid;
-      const W = v => (axis === 'x' ? v : 0.08), D = v => (axis === 'x' ? 0.08 : v);
-      if (s.gap) {
-        solid(px, DOOR_H, pz, W(len), WALL_H - DOOR_H, D(len), M.drywall, { radar: false });
-        continue;
+    const alongX = axis === 'x';
+    for (const { a, b, gap } of segments(from, to, gaps)) {
+      for (const { mid, len } of panels(a, b, gap ? b - a : 1.8)) {
+        const x = alongX ? mid : fixed, z = alongX ? fixed : mid;
+        const w = alongX ? len : 0.08, d = alongX ? 0.08 : len;
+        if (gap) {
+          solid(x, DOOR_H, z, w, WALL_H - DOOR_H, d, M.drywall, { radar: false });
+          continue;
+        }
+        const partId = collider(x, WALL_H / 2, z, w / 2, WALL_H / 2, d / 2, { glass: true });
+        trim(M.frame, x, 0.05, z, w, 0.1, d, partId);
+        trim(M.frame, x, WALL_H - 0.06, z, w, 0.12, d, partId);
+        const pane = { cast: false, receive: false, partId };
+        batch.add(planeGeo(len, WALL_H - 0.22), M.glass, trs(x, WALL_H / 2 - 0.01, z, 0, alongX ? 0 : Math.PI / 2), pane);
+        batch.add(boxGeo(alongX ? len : 0.085, 0.3, alongX ? 0.085 : len), frost, trs(x, 1.25, z), pane);
+        for (const side of [-1, 1]) {
+          const edge = mid + side * (len / 2 - 0.0125);
+          trim(M.frame, alongX ? edge : fixed, WALL_H / 2, alongX ? fixed : edge,
+            alongX ? 0.025 : 0.1, WALL_H, alongX ? 0.1 : 0.025, partId);
+        }
       }
-      solid(px, 0, pz, W(len), 0.1, D(len), M.frame, { collide: false });
-      solid(px, WALL_H - 0.12, pz, W(len), 0.12, D(len), M.frame, { collide: false });
-      // A single transparent surface avoids stacking the front/back faces of a
-      // thin box, which previously made meeting-room glass look nearly opaque.
-      batch.add(planeGeo(len, WALL_H - 0.22), M.glass, trs(px, WALL_H / 2 - 0.01, pz, 0, axis === 'x' ? 0 : Math.PI / 2), { cast: false, receive: false });
-      batch.add(boxGeo(axis === 'x' ? len : 0.085, 0.3, axis === 'x' ? 0.085 : len), frost, trs(px, 1.25, pz), { cast: false, receive: false });
-      const n = Math.max(1, Math.round(len / 1.6));
-      for (let i = 0; i <= n; i++) {
-        const e = s.a + (len * i) / n;
-        solid(axis === 'x' ? e : fixed, 0, axis === 'x' ? fixed : e, axis === 'x' ? 0.05 : 0.1, WALL_H, axis === 'x' ? 0.1 : 0.05, M.frame, { collide: false });
-      }
-      collider(px, WALL_H / 2, pz, W(len) / 2, WALL_H / 2, D(len) / 2, { glass: true });
     }
   }
 
-  // Exterior wall along x with a band of windows and a city view behind it.
+  // Each exterior bay has an independently breakable sill, window and lintel.
   function windowWall(z, from, to, inward) {
-    const len = to - from, mid = (from + to) / 2;
-    trim(M.frame, mid, 3.35, z + inward * 0.147, len, 0.099, 0.12);
-    solid(mid, 0, z, len, 0.95, 0.3, M.drywall, { collide: false });
-    solid(mid, 2.75, z, len, WALL_H - 2.75, 0.3, M.drywall, { collide: false });
-    solid(mid, 0.93, z + inward * 0.2, len, 0.05, 0.22, stone, { radar: false });
-    batch.add(planeGeo(len, 1.8), M.glass, trs(mid, 1.85, z), { cast: false, receive: false });
-    for (let x = from; x <= to + 0.01; x += 2.5) solid(x, 0.95, z, 0.09, 1.8, 0.16, M.frame, { collide: false });
-    solid(mid, 1.78, z, len, 0.055, 0.11, M.frame, { collide: false });
-    solid(mid, 2.71, z + inward * 0.14, len, 0.08, 0.12, M.greyPlastic, { collide: false });
-    for (let x = from + 1.25; x < to; x += 2.5) {
-      // Partially raised venetian blinds add real silhouette detail against daylight.
+    for (const { mid: x, len } of panels(from, to)) {
+      const base = solid(x, 0, z, len, 0.95, 0.3, M.drywall);
+      trim(M.baseboard, x, 0.05, z + inward * 0.16, len, 0.1, 0.03, base);
+      solid(x, 0.93, z + inward * 0.2, len, 0.05, 0.22, stone, { radar: false, partId: base });
+      const header = solid(x, 2.75, z, len, WALL_H - 2.75, 0.3, M.drywall, { radar: false, supports: [base] });
+      trim(M.frame, x, 3.35, z + inward * 0.147, len, 0.099, 0.12, header);
+      trim(M.greyPlastic, x, 2.71, z + inward * 0.14, len, 0.08, 0.12, header);
+      const partId = collider(x, 1.85, z, len / 2, 0.9, 0.08, { glass: true });
+      batch.add(planeGeo(len, 1.8), M.glass, trs(x, 1.85, z), { cast: false, receive: false, partId });
+      for (const s of [-1, 1]) trim(M.frame, x + s * (len / 2 - 0.0225), 1.85, z, 0.045, 1.8, 0.16, partId);
+      trim(M.frame, x, 1.8075, z, len, 0.055, 0.11, partId);
       for (let n = 0; n < 3 + Math.abs(Math.round(x / 2.5)) % 5; n++) {
-        deco(boxGeo(2.38, 0.022, 0.10), M.greyPlastic, trs(x, 2.61 - n * 0.08, z + inward * 0.13, inward * 0.2), false);
+        deco(boxGeo(len - 0.12, 0.022, 0.10), M.greyPlastic, trs(x, 2.61 - n * 0.08, z + inward * 0.13, inward * 0.2), false, partId);
       }
       if (inward < 0) {
-        batch.add(planeGeo(2.32, 3.6), M.windowLight, trs(x - 0.7, 0.008, z - 2.6, -Math.PI / 2, 0, -0.2), { cast: false, receive: false });
+        batch.add(planeGeo(2.32, 3.6), M.windowLight, trs(x - 0.7, 0.008, z - 2.6, -Math.PI / 2, 0, -0.2),
+          { cast: false, receive: false, partId: header });
       }
     }
-    solid(mid, 0, z + inward * 0.16, len, 0.1, 0.03, M.baseboard, { collide: false, cast: false });
-    collider(mid, WALL_H / 2, z, len / 2, WALL_H / 2, 0.15);
   }
 
   /* ---------- shell ---------- */
-  const W = BOUNDS.maxX - BOUNDS.minX, D = BOUNDS.maxZ - BOUNDS.minZ;
+  const W = 80, D = 56;
   const floorMats = new Map();
   function floorFinish(source) {
     if (floorMats.has(source)) return floorMats.get(source);
@@ -207,14 +251,8 @@ export function buildWorld(scene, quality) {
   const ceiling = M.ceiling.clone();
   ceiling.lightMap = TEX.bounce(true, xs, zs, W, D);
   ceiling.lightMapIntensity = 3.1;
-  buildAtrium(batch, M, ceiling, quality);
-  hangingGarden(batch, M);
-  // Fill the service plenum above each side room. The higher central roof
-  // is the only opening, including for airborne props and thrown items.
-  for (const s of [-1, 1]) {
-    collider(33.5 * s, 5, 0, 6.5, 1.6, 28, { radar: false });
-    collider(0, 5, 20.5 * s, 27, 1.6, 7.5, { radar: false });
-  }
+  const sides = buildAtrium(batch, M, ceiling, quality, collider);
+  hangingGarden(batch, M, collider, sides);
   const floorPatch = (x0, x1, z0, z1, mat) => deco(planeGeo(x1 - x0, z1 - z0, mat.userData.meters), floorFinish(mat), trs((x0 + x1) / 2, 0.004, (z0 + z1) / 2, -Math.PI / 2), false);
   floorPatch(-40, -28, -28, 28, M.concrete);
   floorPatch(28, 40, -28, 28, carpetBlue);
@@ -246,19 +284,35 @@ export function buildWorld(scene, quality) {
     }
   }
 
-  windowWall(BOUNDS.minZ, BOUNDS.minX, BOUNDS.maxX, 1);
-  windowWall(BOUNDS.maxZ, BOUNDS.minX, BOUNDS.maxX, -1);
-  wall('z', BOUNDS.minX, BOUNDS.minZ, BOUNDS.maxZ, [], M.drywall, 0.3);
-  wall('z', BOUNDS.maxX, BOUNDS.minZ, BOUNDS.maxZ, [], M.drywall, 0.3);
+  // Full-height loading bays. Keep the jambs entirely outside the 5 m route.
+  const bays = [-18, 0, 18];
+  for (const s of [-1, 1]) {
+    windowWall(s * 28, -40, -2.5, -s);
+    windowWall(s * 28, 2.5, 40, -s);
+    wall('z', s * 40, -28, 28, bays.map(z => [z - 2.5, z + 2.5]), M.drywall, 0.3, { garage: true });
+    for (const edge of [-1, 1]) {
+      const accent = edge < 0 ? M.orangeTrim : M.blueTrim;
+      for (const z of bays) {
+        const jamb = z + edge * 2.64;
+        trim(M.frame, s * 40, 1.7, jamb, 0.42, WALL_H, 0.32);
+        trim(s < 0 ? M.orangeTrim : M.blueTrim, s * 40, 1.8, jamb, 0.43, 2.9, 0.12);
+        for (let i = 0; i < 5; i++) trim(M.lightPanel, s * 40, 0.44 + i * 0.24, jamb, 0.44, 0.06, 0.16);
+      }
+      trim(M.frame, edge * 2.64, 1.7, s * 28, 0.32, WALL_H, 0.42);
+      trim(accent, edge * 2.64, 1.8, s * 28, 0.12, 2.9, 0.43);
+    }
+  }
 
-  const cityMat = M.city;
-  for (const [z, ry] of [[-70, 0], [70, Math.PI]]) deco(new THREE.PlaneGeometry(260, 65), cityMat, trs(0, -8, z, 0, ry), false);
-  for (const [x, ry] of [[-90, Math.PI / 2], [90, -Math.PI / 2]]) deco(new THREE.PlaneGeometry(200, 65), cityMat, trs(x, -8, 0, 0, ry), false);
+  // Wrap the skyline all the way to the zenith, with its horizon at eye level.
+  const dome = new THREE.SphereGeometry(220, 64, 32).scale(-1, 1, 1);
+  const uv = dome.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 3, (uv.getY(i) - 0.5) * 1.4 + 0.31);
+  deco(dome, M.city, trs(0, 1.6, 0), false, null);
 
   // Mid-distance rooftops give the skyline depth when strafing by a window.
   for (const side of [-1, 1]) {
     for (const [x, z, w, top] of [[-52, 53, 17, 12], [-25, 46, 13, 4], [-4, 61, 18, 9], [18, 47, 16, -1], [42, 57, 12, 16]]) {
-      const cx = x * side, cz = side * z;
+      const cx = x * side, cz = side * (z + 16);
       deco(boxGeo(w, 26, 9, 24), M.facade, trs(cx, top - 13, cz), false);
       trim(M.greyPlastic, cx, top, cz, w + 0.25, 0.45, 9.3);
       trim(M.metal, cx + 2, top + 0.75, cz, w * 0.45, 1.5, 4);
@@ -266,14 +320,31 @@ export function buildWorld(scene, quality) {
     }
   }
 
+  // Crop large murals and boards to the wall seams. Each strip retains the
+  // original UVs, so only the portion over a breached panel disappears.
+  function wallPrint(mat, x, y, z, width, height, side, backing) {
+    for (const p of parts) {
+      if (p.x !== Math.round(x) || p.hy !== WALL_H / 2 || p.hx > 0.16) continue;
+      const a = Math.max(p.z - p.hz, z - width / 2), b = Math.min(p.z + p.hz, z + width / 2);
+      if (b <= a) continue;
+      const mid = (a + b) / 2, len = b - a;
+      const panel = planeGeo(len, height);
+      const uv = panel.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, 0.5 - side * (mid - z) / width + (uv.getX(i) - 0.5) * len / width);
+        if (mat === mural) uv.setY(i, (side < 0 ? 0.51 : 0.01) + uv.getY(i) * 0.48);
+      }
+      deco(panel, mat, trs(x, y, mid, 0, side * Math.PI / 2), false, p.id);
+      if (backing) trim(backing, x - side * 0.024, y, mid, 0.042, height + 0.08, len, p.id);
+      if (mat === mural) {
+        trim(M.darkMetal, x + side * 0.035, 3.21, mid, 0.206, 0.084, len, p.id);
+        trim(M.lightPanel, x + side * 0.082, 3.16, mid, 0.081, 0.022, len, p.id);
+      }
+    }
+  }
+
   function gallery(x, z, side) {
-    const panel = planeGeo(6.24, 2.03);
-    const uv = panel.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setY(i, (side < 0 ? 0.51 : 0.01) + uv.getY(i) * 0.48);
-    trim(M.frame, x + side * 0.13, 2.12, z, 0.052, 2.12, 6.34);
-    deco(panel, mural, trs(x + side * 0.16, 2.12, z, 0, side * Math.PI / 2), false);
-    trim(M.darkMetal, x + side * 0.195, 3.21, z, 0.206, 0.084, 6.4);
-    trim(M.lightPanel, x + side * 0.242, 3.16, z, 0.081, 0.022, 6.26);
+    wallPrint(mural, x + side * 0.16, 2.12, z, 6.24, 2.03, side, M.frame);
     for (const sign of [-1, 1]) for (let i = 0; i < 5; i++) {
       trim(M.darkWood, x + side * 0.136, 2.12, z + sign * (3.32 + 0.18 * i), 0.065, 2.12, 0.106);
     }
@@ -281,8 +352,8 @@ export function buildWorld(scene, quality) {
 
   /* ---------- spawn walls ---------- */
   const spawnGaps = [[-19, -15.5], [-2.5, 2.5], [15.5, 19]];
-  wall('z', -28, BOUNDS.minZ, BOUNDS.maxZ, spawnGaps);
-  wall('z', 28, BOUNDS.minZ, BOUNDS.maxZ, spawnGaps);
+  wall('z', -28, -28, 28, spawnGaps);
+  wall('z', 28, -28, 28, spawnGaps);
   // Portal cladding is split at the six openings. Both faces use the same
   // team stripe so a doorway reads clearly from the corridor and from spawn.
   for (const side of [-1, 1]) {
@@ -304,23 +375,22 @@ export function buildWorld(scene, quality) {
           deco(planeGeo(2.94, 0.735), logo, trs(x + face * 0.14, 2.806, mid, 0, ry), false);
         }
       } else {
-        trim(M.accentWall, x, 0.55, mid, 0.223, 0.9, len);
-        trim(accent, x, 1, mid, 0.24, 0.085, len);
-        trim(M.metal, x, 0.2, mid, 0.24, 0.035, len);
-        const panels = Math.ceil(len / 1.6);
-        for (let i = 1; i < panels; i++) trim(M.greyPlastic, x, 2.18, seg.a + i * len / panels, 0.205, 2.27, 0.014);
+        for (const { mid: z, len: span } of panels(seg.a, seg.b)) {
+          trim(M.accentWall, x, 0.55, z, 0.223, 0.9, span);
+          trim(accent, x, 1, z, 0.24, 0.085, span);
+          trim(M.metal, x, 0.2, z, 0.24, 0.035, span);
+        }
+        const count = Math.ceil(len / 1.6);
+        for (let i = 1; i < count; i++) trim(M.greyPlastic, x, 2.18, seg.a + i * len / count, 0.205, 2.27, 0.014);
         for (const face of [-1, 1]) {
-          const ry = face * Math.PI / 2;
           if (face === side && len < 10) gallery(x, mid, side);
           else if (len > 10) {
-            trim(M.darkWood, x + face * 0.12, 1.95, mid, 0.04, 1.73, 3.48);
             const board = Math.sign(mid) === face ? M.blueprint : M.notices;
-            deco(planeGeo(3.32, 1.59), board, trs(x + face * 0.145, 1.95, mid, 0, ry), false);
-          } else deco(planeGeo(1.4, 1.97), M.posters[side < 0 ? 1 : 2], trs(x + face * 0.115, 2.09, mid, 0, ry), false);
+            wallPrint(board, x + face * 0.145, 1.95, mid, 3.32, 1.59, face, M.darkWood);
+          } else wallPrint(M.posters[side < 0 ? 1 : 2], x + face * 0.115, 2.09, mid, 1.4, 1.97, face);
         }
       }
     }
-    deco(planeGeo(6.4, 1.6), logo, trs(side * 39.83, 2.12, 0, 0, -side * Math.PI / 2), false);
   }
 
   // Legible room signage and door thresholds help players identify routes.
@@ -331,11 +401,11 @@ export function buildWorld(scene, quality) {
   }
   roomSign('garage', -27.87, 1.62, -3.91, Math.PI / 2);
   roomSign('lounge', 27.87, 1.62, 3.91, -Math.PI / 2);
-  roomSign('reception', 0, 1.45, -26.02);
-  roomSign('print', 0, 3.03, 27.82, Math.PI);
+  roomSign('reception', -4.1, 1.45, -26.02);
+  roomSign('print', 3.9, 3.03, 27.82, Math.PI);
   for (const side of [-1, 1]) {
     const trimColor = side < 0 ? M.orangeTrim : M.blueTrim;
-    trim(trimColor, side * 15, 2.31, 15, 8, 0.045, 0.231);
+    for (const { mid, len } of panels(11, 18.5)) trim(trimColor, side * mid, 2.31, 15, len, 0.045, 0.231);
     for (const x of [9.75, 19.75]) {
       roomSign(side < 0 ? 'kitchen' : 'server', side * x, 2.79, 14.88, Math.PI);
       for (const edge of [-1, 1]) trim(trimColor, side * x + edge * 1.32, 1.15, 15, 0.12, 2.3, 0.25);
@@ -355,9 +425,9 @@ export function buildWorld(scene, quality) {
   glassWall('x', -15, 6, 24, [[8.5, 10.7], [19.3, 21.5]]);
 
   // Conference room
-  solid(-15, 0.72, -21.5, 9, 0.05, 2.4, M.darkWood);
+  collider(-15, 0.385, -21.5, 4.5, 0.385, 1.2, { kind: 'wood' });
+  solid(-15, 0.72, -21.5, 9, 0.05, 2.4, M.darkWood, { collide: false });
   solid(-15, 0, -21.5, 7.6, 0.72, 1.2, M.darkMetal, { collide: false });
-  collider(-15, 0.385, -21.5, 4.5, 0.385, 1.2);
   [-18.3, -16.1, -13.9, -11.7].forEach((x, i) => {
     prop('chair', x, 0, -23.1, 0, i);
     prop('chair', x, 0, -19.9, Math.PI, i + 1);
@@ -367,46 +437,48 @@ export function buildWorld(scene, quality) {
   prop('mug', -14.2, 0.77, -21.9, 0, 2);
   prop('mug', -15.8, 0.77, -21.1, 0, 0);
   gun('m4a4', -15, 0.77, -21.5);
-  solid(-23.84, 1.1, -21.5, 0.06, 1.4, 2.5, M.blackPlastic, { collide: false });
-  deco(new THREE.PlaneGeometry(2.4, 1.32), tv, trs(-23.8, 1.8, -21.5, 0, Math.PI / 2), false);
-  deco(new THREE.PlaneGeometry(3, 1.5), M.whiteboard, trs(-6.12, 1.6, -22, 0, -Math.PI / 2), false);
+  solid(-23.84, 1.1, -18, 0.06, 1.4, 2.5, M.blackPlastic, { collide: false });
+  deco(new THREE.PlaneGeometry(2.4, 1.32), tv, trs(-23.8, 1.8, -18, 0, Math.PI / 2), false);
+  wallPrint(M.whiteboard, -6.12, 1.6, -22, 3, 1.5, -1);
   prop('plant', -23.3, 0, -27.3);
 
   // Reception / lobby
-  solid(0, 0, -20.6, 6, 1.05, 0.5, M.darkWood);
-  solid(0, 1.05, -20.6, 6.3, 0.05, 0.8, stone, { radar: false });
+  const reception = solid(0, 0, -20.6, 6, 1.05, 0.5, M.darkWood);
+  solid(0, 1.05, -20.6, 6.3, 0.05, 0.8, stone, { radar: false, partId: reception });
   solid(-3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
   solid(3.2, 0, -21.8, 0.5, 1.05, 2.4, M.darkWood);
-  solid(0, 0, -21.6, 5.9, 0.75, 0.7, M.wood, { radar: false });
+  solid(0, 0, -21.6, 5.9, 0.75, 0.7, M.wood);
   prop('monitor', -1.2, 0.75, -21.7, Math.PI, 5);
   prop('monitor', 1.2, 0.75, -21.7, Math.PI, 4);
   gun('rpg', 0, 1.1, -20.6);
   prop('phone', 2.2, 1.1, -20.5, 0.3);
   prop('stapler', -2, 1.1, -20.6, -0.4);
-  solid(0, 0, -26.2, 8, WALL_H, 0.3, M.accentWall);
   for (const side of [-1, 1]) {
-    deco(planeGeo(3.25, 0.8125), side < 0 ? M.logoAuto : M.logoDjb, trs(1.82 * side, 2.34, -26.04), false);
-    for (let i = 0; i < 6; i++) trim(M.wood, side * (3.49 + 0.09 * i), 1.7, -25.996, 0.05, 3.35, 0.11);
+    solid(side * 4.1, 0, -26.2, 3.2, WALL_H, 0.3, M.accentWall);
+    deco(planeGeo(2.5, 0.625), side < 0 ? M.logoAuto : M.logoDjb, trs(3.85 * side, 2.34, -26.04), false);
+    for (let i = 0; i < 6; i++) trim(M.wood, side * (5.21 + 0.09 * i), 1.7, -25.996, 0.05, 3.35, 0.11);
   }
   for (let i = -28; i <= 28; i++) trim(M.wood, 0.104 * i, 0.56, -20.33, 0.066, 0.85, 0.067);
   trim(M.lightPanel, 0, 0.086, -20.334, 5.95, 0.018, 0.038);
-  for (const x of [-4.2, 4.2]) { solid(x, 0, -16.6, 1.8, 0.45, 0.8, M.leather); solid(x, 0.45, -16.25, 1.8, 0.45, 0.12, M.leather, { radar: false }); }
+  for (const x of [-4.2, 4.2]) {
+    const seat = solid(x, 0, -16.6, 1.8, 0.45, 0.8, M.leather);
+    solid(x, 0.45, -16.25, 1.8, 0.45, 0.12, M.leather, { radar: false, partId: seat });
+  }
   prop('plant', -5.4, 0, -25.4, 0, 1);
   prop('plant', 5.4, 0, -25.4, 0, 2);
 
   // CEO office
-  solid(15, 0.72, -22, 2.8, 0.06, 1.1, M.darkWood);
+  collider(15, 0.39, -22, 1.4, 0.39, 0.55, { kind: 'wood' });
+  solid(15, 0.72, -22, 2.8, 0.06, 1.1, M.darkWood, { collide: false });
   solid(15, 0, -21.5, 2.8, 0.72, 0.08, M.darkWood, { collide: false });
   solid(13.7, 0, -22, 0.08, 0.72, 1.1, M.darkWood, { collide: false });
   solid(16.3, 0, -22, 0.08, 0.72, 1.1, M.darkWood, { collide: false });
-  colliders.push({ x: 15, y: 0.39, z: -22, hx: 1.4, hy: 0.39, hz: 0.55 });
-  radar.push({ x: 15, z: -22, hx: 1.4, hz: 0.55, tall: false });
   gun('awp', 15, 0.78, -22);
   prop('laptop', 14.2, 0.78, -22.1, Math.PI, 3);
   prop('phone', 16.1, 0.78, -22.2, Math.PI);
   prop('chair', 15, 0, -23.3, 0, 0);
   for (let z = -27.2; z <= -16; z += 1.1) {
-    solid(23.7, 0, z, 0.4, 2.2, 1.0, M.darkWood, { collide: false });
+    solid(23.7, 0, z, 0.4, 2.2, 1.0, M.darkWood);
     for (let shelf = 0; shelf < 4; shelf++) {
       trim(M.wood, 23.48, 0.18 + shelf * 0.52, z, 0.048, 0.034, 1.04);
       let cz = z - 0.42;
@@ -419,9 +491,8 @@ export function buildWorld(scene, quality) {
       }
     }
   }
-  collider(23.7, 1.1, -21.6, 0.2, 1.1, 5.8);
-  solid(8.2, 0, -21, 0.9, 0.45, 2.2, M.leather);
-  solid(7.85, 0.45, -21, 0.15, 0.45, 2.2, M.leather, { radar: false });
+  const sofa = solid(8.2, 0, -21, 0.9, 0.45, 2.2, M.leather);
+  solid(7.85, 0.45, -21, 0.15, 0.45, 2.2, M.leather, { radar: false, partId: sofa });
   solid(9.8, 0, -21, 0.7, 0.42, 1.2, M.darkWood);
   prop('mug', 9.8, 0.42, -21.2, 0, 3);
   prop('plant', 6.7, 0, -27.3, 0, 3);
@@ -437,8 +508,13 @@ export function buildWorld(scene, quality) {
   wall('x', 15, 6, 24, [[8.5, 11], [18.5, 21]]);
 
   // Kitchen
-  solid(-17, 0, 27.35, 10, 0.88, 0.65, M.darkWood);
-  solid(-17, 0.88, 27.35, 10.1, 0.05, 0.7, stone, { radar: false });
+  // Cabinets break in banks of three drawers, taking their worktops with them.
+  const cabinets = [];
+  for (const { mid, len } of panels(-22, -12)) {
+    const partId = solid(mid, 0, 27.35, len, 0.88, 0.65, M.darkWood);
+    solid(mid, 0.88, 27.35, len, 0.05, 0.7, stone, { radar: false, partId });
+    cabinets.push(partId);
+  }
   for (let i = 0; i < 12; i++) {
     const x = -22 + (i + 0.5) * 10 / 12;
     trim(M.wood, x, 0.48, 27.01, 0.822, 0.76, 0.04);
@@ -447,19 +523,19 @@ export function buildWorld(scene, quality) {
   deco(new THREE.TorusGeometry(0.13, 0.017, 8, 20, Math.PI), M.chrome, trs(-15, 1.11, 27.4, 0, Math.PI / 2));
   trim(M.chrome, -15, 1.02, 27.53, 0.034, 0.2, 0.034);
   solid(-15, 0.9, 27.35, 0.9, 0.04, 0.5, M.chrome, { collide: false });
-  solid(-20, 0.93, 27.4, 0.5, 0.35, 0.4, M.blackPlastic);
+  solid(-20, 0.93, 27.4, 0.5, 0.35, 0.4, M.blackPlastic, { partId: cabinets[0] });
   solid(-20, 1.28, 27.4, 0.5, 0.05, 0.4, M.chrome, { collide: false });
-  solid(-12.5, 0.93, 27.4, 0.6, 0.35, 0.42, M.whitePlastic);
+  solid(-12.5, 0.93, 27.4, 0.6, 0.35, 0.42, M.whitePlastic, { partId: cabinets[3] });
   solid(-12.5, 1.0, 27.19, 0.36, 0.22, 0.01, M.blackPlastic, { collide: false });
   solid(-23.3, 0, 16.2, 0.9, 1.95, 0.85, M.chrome);
   solid(-22.84, 0.9, 16.2, 0.02, 0.9, 0.05, M.darkMetal, { collide: false });
   solid(-7, 0, 27.1, 1.1, 1.95, 0.9, M.darkMetal);
   solid(-7, 0.35, 26.64, 0.9, 1.4, 0.02, vend, { collide: false });
-  solid(-15, 0.73, 21.5, 4.2, 0.05, 1.1, M.wood);
+  collider(-15, 0.39, 21.5, 2.1, 0.39, 0.55, { kind: 'wood' });
+  solid(-15, 0.73, 21.5, 4.2, 0.05, 1.1, M.wood, { collide: false });
   solid(-15, 0, 21.5, 3.6, 0.73, 0.1, M.darkMetal, { collide: false });
-  colliders.push({ x: -15, y: 0.39, z: 21.5, hx: 2.1, hy: 0.39, hz: 0.55 });
-  radar.push({ x: -15, z: 21.5, hx: 2.1, hz: 0.55, tall: false });
   for (const x of [-16.5, -15, -13.5]) for (const z of [20.5, 22.5]) {
+    collider(x, 0.3225, z, 0.2, 0.3225, 0.2, { radar: false, hp: 45 });
     deco(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16), M.fabricOrange, trs(x, 0.62, z));
     deco(new THREE.CylinderGeometry(0.025, 0.025, 0.6, 8), M.chrome, trs(x, 0.3, z));
     deco(new THREE.CylinderGeometry(0.18, 0.18, 0.02, 16), M.chrome, trs(x, 0.01, z));
@@ -474,18 +550,17 @@ export function buildWorld(scene, quality) {
   deco(new THREE.PlaneGeometry(1.1, 1.55), M.posters[3], trs(-6.12, 1.7, 24.5, 0, -Math.PI / 2), false);
 
   // Print room
-  solid(-4.4, 0, 26.9, 1.4, 1.1, 0.8, M.whitePlastic);
-  solid(-4.4, 1.1, 26.9, 1.4, 0.12, 0.8, M.greyPlastic, { radar: false });
+  const copier = solid(-4.4, 0, 26.9, 1.4, 1.1, 0.8, M.whitePlastic);
+  solid(-4.4, 1.1, 26.9, 1.4, 0.12, 0.8, M.greyPlastic, { radar: false, partId: copier });
   solid(-4.4, 0.9, 26.49, 0.3, 0.12, 0.01, M.screens[3], { collide: false });
   for (const z of [17.5, 20.5, 23.5]) {
     solid(5.5, 0, z, 0.5, 1.9, 2.4, M.darkMetal, { collide: true });
     for (let s = 0; s < 3; s++) deco(carton(0.4, 0.28, 0.35), cardboard, trs(5.5, 0.35 + s * 0.6, z - 0.7 + (s % 2) * 0.5));
   }
-  for (let z = 17; z < 25; z += 0.5) solid(-5.6, 0, z, 0.5, 1.95, 0.48, z % 1 === 0 ? M.frame : M.darkMetal, { collide: false });
-  collider(-5.6, 0.975, 20.75, 0.25, 0.975, 4.1);
-  solid(1.5, 0, 26.9, 1.2, 0.75, 0.7, M.wood);
-  prop('printer', 1.5, 0.75, 26.9, 0);
-  prop('stapler', 0.7, 0.75, 26.9, 0.5);
+  for (let z = 17; z < 25; z += 0.5) solid(-5.6, 0, z, 0.5, 1.95, 0.48, z % 1 === 0 ? M.frame : M.darkMetal);
+  solid(4, 0, 26.9, 1.2, 0.75, 0.7, M.wood);
+  prop('printer', 4, 0.75, 26.9, 0);
+  prop('stapler', 3.55, 0.75, 26.9, 0.5);
   prop('printer', -2, 0, 20.5, 0.4);
   gun('nova', 0, 0, 22);
 
@@ -501,7 +576,7 @@ export function buildWorld(scene, quality) {
       solid(cx, 2.1, z, len, 0.05, 1.05, M.frame, { collide: false });
     }
   }
-  for (let x = 7; x < 24; x += 2) solid(x, 2.85, 21.5, 0.3, 0.05, 8, M.frame, { collide: false, cast: false });
+  for (let x = 7; x < 24; x += 2) solid(x, 2.85, 21.5, 0.3, 0.05, 8, M.frame, { radar: false, cast: false });
   gun('m4a4', 14.2, 0, 21.5);
   prop('extinguisher', 6.6, 0, 26.8);
   prop('monitor', 23, 0, 16.2, -0.5, 2);
@@ -533,7 +608,7 @@ export function buildWorld(scene, quality) {
   for (const x of [-18.5, -6, 6, 18.5]) for (const z of [-8, 8]) deskPod(x, z);
 
   for (const [x, z] of [[-12, 0], [12, 0], [-24, -8], [24, 8]]) {
-    solid(x, 0, z, 0.8, WALL_H, 0.8, M.concrete);
+    solid(x, 0, z, 0.8, WALL_H, 0.8, M.concrete, { collide: false });
     solid(x, 0, z, 0.85, 0.13, 0.85, M.baseboard, { collide: false });
     solid(x, WALL_H - 0.12, z, 0.92, 0.1, 0.92, M.greyPlastic, { collide: false });
     const accent = x < 0 ? M.orangeTrim : M.blueTrim;
@@ -548,8 +623,8 @@ export function buildWorld(scene, quality) {
   }
   prop('extinguisher', -12.5, 0, -0.55);
   prop('extinguisher', 12.5, 0, 0.55);
-  solid(0, 0, 0, 4.2, 1.1, 1.2, M.darkWood);
-  solid(0, 1.1, 0, 4.3, 0.04, 1.3, stone, { radar: false });
+  const podium = solid(0, 0, 0, 4.2, 1.1, 1.2, M.darkWood);
+  solid(0, 1.1, 0, 4.3, 0.04, 1.3, stone, { radar: false, partId: podium });
   for (const side of [-1, 1]) {
     trim(M.frame, 0, 0.12, side * 0.608, 4.21, 0.24, 0.024);
     trim(M.lightPanel, 0, 1.035, side * 0.609, 4.12, 0.018, 0.024);
@@ -572,16 +647,16 @@ export function buildWorld(scene, quality) {
     trim(cyan, 0, 0.219, side * 0.626, 4.11, 0.022, 0.02);
   }
   for (const r of [0.48, 0.55]) deco(new THREE.TorusGeometry(r, 0.009, 5, 64), cyan, trs(0, 1.16, 0, Math.PI / 2), false);
+  const marquee = collider(0, 3.85, 0, 1.1, 0.41, 1.1, { radar: false });
   for (const [y, r, mat] of [[4.13, 1.58, M.frame], [4.23, 1.58, gold], [4.32, 1.42, cyan], [4.01, 1.55, cyan]]) {
     deco(new THREE.TorusGeometry(r, mat === cyan ? 0.022 : 0.074, 8, 80), mat, trs(0, y, 0, Math.PI / 2), false);
   }
   for (let i = 0; i < 4; i++) {
     const a = i * Math.PI / 2, x = Math.sin(a), z = Math.cos(a);
-    trim(M.frame, x * 1.55, 5.34, z * 1.55, 0.027, 2.41, 0.027);
+    trim(M.frame, x * 1.55, 5.34, z * 1.55, 0.027, 2.41, 0.027, marquee);
     deco(planeGeo(2, 0.5), overdrive(), trs(x * 1.1, 3.745, z * 1.1, 0, a), false);
     deco(boxGeo(2.18, 0.57, 0.069), M.frame, trs(x * 1.06, 3.745, z * 1.06, 0, a), false);
   }
-  collider(0, 3.85, 0, 1.1, 0.41, 1.1, { radar: false });
   prop('printer', -2.4, 0, -19.1);
   prop('mug', 1.2, 1.1, -20.5, 0, 1);
   solid(-12, 0, 8, 0.5, 2.0, 2.4, M.darkWood);
@@ -604,8 +679,8 @@ export function buildWorld(scene, quality) {
   for (const side of [-1, 1]) {
     const x = 25.9 * side, z = 6.1 * side;
     const accent = side < 0 ? M.orangeTrim : M.blueTrim;
-    solid(x, 0, z, 0.79, 0.69, 2.45, M.frame);
-    solid(x, 0.69, z, 0.82, 0.044, 2.49, M.darkWood, { radar: false });
+    const counter = solid(x, 0, z, 0.79, 0.69, 2.45, M.frame);
+    solid(x, 0.69, z, 0.82, 0.044, 2.49, M.darkWood, { radar: false, partId: counter });
     for (const dz of [-1.12, 1.12]) trim(accent, x, 0.365, z + dz, 0.807, 0.65, 0.074);
     for (const s of [-1, 1]) {
       trim(M.lightPanel, x + 0.397 * s, 0.594, z, 0.009, 0.012, 2.12);
@@ -621,14 +696,6 @@ export function buildWorld(scene, quality) {
   deco(new THREE.PlaneGeometry(0.64, 0.9), M.posters[2], trs(23.59, 1.7, 8, 0, -Math.PI / 2), false);
 
   /* ---------- AUTO spawn: automotive garage ---------- */
-  function car(cx, cz) {
-    stamp(hatchback(), cx, 0, cz);
-    groundShadow(cx, cz, 1.75, 4.1);
-    colliders.push({ x: cx, y: 0.47, z: cz, hx: 0.93, hy: 0.47, hz: 2.15 });
-    colliders.push({ x: cx, y: 1.22, z: cz - 0.2, hx: 0.8, hy: 0.28, hz: 1.05 });
-    radar.push({ x: cx, z: cz, hx: 0.93, hz: 2.15, tall: false });
-  }
-  car(-34.5, 12);
   // Inspection bay with a suspended hexagonal light array, floor markings,
   // steel service rails and small recessed inspection gratings.
   for (const side of [-1, 1]) {
@@ -654,16 +721,14 @@ export function buildWorld(scene, quality) {
   }
   tires(-38.8, -26.8, 4); tires(-37.9, -26.8, 3); tires(-38.8, 26.8, 5); tires(-31, -9, 3);
   for (const sign of [-1, 1]) {
-    trim(M.accentWall, sign * 39.83, 0.57, 0, 0.057, 0.92, 55.6);
-    trim(sign < 0 ? M.orangeTrim : M.blueTrim, sign * 39.83, 1.066, 0, 0.068, 0.072, 55.6);
     for (const z of [-10, 10]) {
-      deco(planeGeo(3.4, 1.62), z < 0 ? M.notices : M.blueprint, trs(sign * 39.82, 2.07, z, 0, -sign * Math.PI / 2), false);
+      wallPrint(z < 0 ? M.notices : M.blueprint, sign * 39.82, 2.07, z, 3.4, 1.62, -sign);
     }
   }
   solid(-39.4, 0, -12, 0.8, 1.05, 1.6, M.red);
   for (let d = 0; d < 5; d++) solid(-39.0, 0.15 + d * 0.18, -12, 0.02, 0.02, 1.2, M.chrome, { collide: false });
-  solid(-33, 0, -20, 1.4, 0.14, 1.2, M.wood);
-  solid(-33, 0.14, -20, 0.9, 0.8, 0.7, M.darkMetal);
+  const engine = solid(-33, 0.14, -20, 0.9, 0.8, 0.7, M.darkMetal);
+  solid(-33, 0, -20, 1.4, 0.14, 1.2, M.wood, { partId: engine, radar: false });
   deco(new THREE.CylinderGeometry(0.12, 0.12, 0.9, 12), M.chrome, trs(-33, 0.75, -20, 0, 0, Math.PI / 2));
   for (const z of [-4.5, 4.5]) {
     const x = -39.4, levels = [0.12, 0.66, 1.2, 1.74];
@@ -674,35 +739,34 @@ export function buildWorld(scene, quality) {
     }
     collider(x, 1.1, z, 0.35, 1.1, 1.5);
   }
-  solid(-31.5, 0, 22, 1.5, 1.2, 1.5, cardboard);
-  solid(-31.5, 1.2, 22.2, 1, 0.8, 1, cardboard);
+  const cartons = solid(-31.5, 0, 22, 1.5, 1.2, 1.5, cardboard);
+  solid(-31.5, 1.2, 22.2, 1, 0.8, 1, cardboard, { partId: cartons, radar: false });
   gun('mp5', -34, 0, 24);
   prop('extinguisher', -39.5, 0, 8.6);
   prop('bin', -29, 0, -26.8);
   prop('monitor', -33, 0.94, -20, 0.6, 3);
 
   /* ---------- DJB spawn: corporate lounge ---------- */
-  solid(34, 0.72, 12, 2.74, 0.04, 1.52, new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.6 }));
+  collider(34, 0.38, 12, 1.37, 0.38, 0.76, { kind: 'wood' });
+  solid(34, 0.72, 12, 2.74, 0.04, 1.52, new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.6 }), { collide: false });
   solid(34, 0.76, 12, 0.02, 0.15, 1.6, M.whitePlastic, { collide: false });
   solid(34, 0, 12, 2.4, 0.72, 1.2, M.darkMetal, { collide: false });
-  colliders.push({ x: 34, y: 0.38, z: 12, hx: 1.37, hy: 0.38, hz: 0.76 });
-  radar.push({ x: 34, z: 12, hx: 1.37, hz: 0.76, tall: false });
-  for (const z of [-24, -20, -16]) {
+  for (const z of [-24, -14, -10]) {
     solid(39.4, 0, z, 0.7, 1.35, 1.8, M.greyPlastic);
     for (let d = 0; d < 3; d++) solid(39.04, 0.2 + d * 0.43, z, 0.02, 0.03, 0.3, M.chrome, { collide: false });
   }
   for (const [x, z] of [[31.5, -22], [33, 22], [31.5, 23.3]]) {
-    solid(x, 0, z, 1.2, 1.2, 1.2, cardboard);
-    solid(x + 0.1, 1.2, z, 0.8, 0.6, 0.8, cardboard, { radar: false });
+    const stack = solid(x, 0, z, 1.2, 1.2, 1.2, cardboard);
+    solid(x + 0.1, 1.2, z, 0.8, 0.6, 0.8, cardboard, { radar: false, partId: stack });
   }
-  solid(39.2, 0, 4.5, 0.9, 0.45, 3, M.leather);
-  solid(39.55, 0.45, 4.5, 0.2, 0.5, 3, M.leather, { radar: false });
+  const couch = solid(39.2, 0, 4.5, 0.9, 0.45, 3, M.leather);
+  solid(39.55, 0.45, 4.5, 0.2, 0.5, 3, M.leather, { radar: false, partId: couch });
   deco(planeGeo(3.2, 4.4), new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 1 }), trs(37.6, 0.006, 5.2, -Math.PI / 2), false);
   solid(37.5, 0, 4.5, 0.8, 0.4, 1.5, M.darkWood);
   prop('mug', 37.4, 0.4, 4.1, 0, 1);
   prop('laptop', 37.6, 0.4, 4.9, Math.PI / 2, 0);
-  solid(37.2, 0, 7.4, 2.6, 0.45, 0.9, M.leather);
-  solid(37.2, 0.45, 7.75, 2.6, 0.5, 0.2, M.leather, { radar: false });
+  const bench = solid(37.2, 0, 7.4, 2.6, 0.45, 0.9, M.leather);
+  solid(37.2, 0.45, 7.75, 2.6, 0.5, 0.2, M.leather, { radar: false, partId: bench });
   for (const sx of [-1.35, 1.35]) solid(37.2 + sx, 0.45, 7.4, 0.12, 0.25, 0.9, M.leather, { radar: false, collide: false });
   solid(39.5, 0, -6, 0.4, 1.1, 0.4, M.whitePlastic);
   deco(new THREE.CylinderGeometry(0.15, 0.15, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.6, roughness: 0.1 }), trs(39.5, 1.3, -6), false);
@@ -718,8 +782,10 @@ export function buildWorld(scene, quality) {
     const accent = side < 0 ? M.orangeTrim : M.blueTrim;
     for (const dz of [-1, 1]) {
       const z = dz * 4.6;
-      trim(accent, side * 34, 3.06, z, 11.6, 0.075, 0.12);
-      trim(M.lightPanel, side * 34, 3.015, z, 11.5, 0.015, 0.049);
+      for (const [x, w] of [[30.875, 5.25], [36.375, 5.75]]) {
+        trim(accent, side * x, 3.06, z, w, 0.075, 0.12);
+        trim(M.lightPanel, side * x, 3.015, z, w, 0.015, 0.049);
+      }
       for (let i = 0; i < 7; i++) trim(M.frame, side * (29 + 1.64 * i), 3.222, z, 0.032, 0.29, 0.066);
       trim(M.frame, side * 34, 0.009, dz * 4.74, 11.95, 0.004, 0.108);
       trim(accent, side * 34, 0.009, dz * 4.82, 11.95, 0.004, 0.027);
@@ -732,22 +798,27 @@ export function buildWorld(scene, quality) {
     for (let j = -4; j <= 4; j++) {
       const z = j * 5.8;
       if (j === 0) continue;
-      trim(M.frame, 28.174 * side, 1.67, z, 0.087, 3.32, 0.182);
-      trim(accent, 28.226 * side, 1.7, z, 0.023, 1.8, 0.076);
-      trim(M.lightPanel, 28.229 * side, 2.74, z, 0.023, 0.153, 0.076);
-      trim(M.frame, -34, 3.139, z, 11.55, 0.159, 0.173);
-      trim(M.orangeTrim, -34, 3.051, z, 11.47, 0.018, 0.14);
+      if (Math.abs(j) !== 3) {
+        trim(M.frame, 28.174 * side, 1.67, z, 0.087, 3.32, 0.182);
+        trim(accent, 28.226 * side, 1.7, z, 0.023, 1.8, 0.076);
+        trim(M.lightPanel, 28.229 * side, 2.74, z, 0.023, 0.153, 0.076);
+      }
+      if (side < 0) for (const [x, w] of [[-30.875, 5.25], [-36.375, 5.75]]) {
+        trim(M.frame, x, 3.139, z, w, 0.159, 0.173);
+        trim(M.orangeTrim, x, 3.051, z, w, 0.018, 0.14);
+      }
     }
-    for (let n = 0; n < 3; n++) {
-      const x = -34 + side * (1.964 + 0.179 * n);
-      deco(new THREE.CylinderGeometry(0.058, 0.058, 54, 10), [M.metal, M.orangeTrim, M.red][n], trs(x, 3.205, 0, Math.PI / 2), false);
+    for (let z = -24.5; z < 28; z += 7) {
+      for (let n = 0; n < 3; n++) {
+        const x = -34 + side * (1.964 + 0.179 * n);
+        deco(new THREE.CylinderGeometry(0.058, 0.058, 7, 10), [M.metal, M.orangeTrim, M.red][n], trs(x, 3.205, z, Math.PI / 2), false);
+      }
+      trim(M.darkWood, 34 + side * 1.98, 3.355, z, 2.2, 0.08, 7);
+      for (let n = -5; n <= 5; n++) trim(Math.abs(n) === 4 ? M.lightPanel : M.wood, 34 + side * 1.98 + n * 0.195, 3.225, z, 0.089, 0.226, 7);
     }
-    trim(M.darkWood, 34 + side * 1.98, 3.355, 0, 2.2, 0.08, 55.8);
-    for (let n = -5; n <= 5; n++) trim(Math.abs(n) === 4 ? M.lightPanel : M.wood, 34 + side * 1.98 + n * 0.195, 3.225, 0, 0.089, 0.226, 55.8);
   }
   /* ---------- ceiling lights ---------- */
-  for (const cx of [-15, 0]) {
-    const width = cx === 0 ? 6.5 : 9.5;
+  for (const [cx, width] of [[-17.375, 4.75], [-12.625, 4.75], [0, 6]]) {
     trim(M.darkMetal, cx, 3.365, -21.5, width, 0.06, 2.35);
     for (let i = -6; i <= 6; i++) {
       const luminous = Math.abs(i) === 4;
@@ -781,14 +852,15 @@ export function buildWorld(scene, quality) {
       deco(boxGeo(0.032, 0.012, 0.006), M.darkMetal, trs(x + sign * 0.007, 0.34, z + dz + 0.015), false);
     }
   }
-  for (const x of [-39.81, 39.81]) for (const z of [-18, 18]) {
+  for (const x of [-39.81, 39.81]) for (const z of [-14, 14]) {
     const ry = x < 0 ? Math.PI / 2 : -Math.PI / 2;
     deco(planeGeo(1.1, 0.65), M.vent, trs(x, 2.58, z, 0, ry), false);
     deco(boxGeo(0.04, 1.25, 0.04), M.greyPlastic, trs(x, 1.67, z + 0.62), false);
     deco(boxGeo(0.055, 0.17, 0.11), M.red, trs(x, 1.03, z + 0.62), false);
   }
 
-  dressOffice({ M, deco, trim, prop, trs });
+  dressOffice({ M, deco, trim, prop, trs, wallPrint });
+  buildYard({ M, solid, trim, deco, prop, trs });
   const meshes = batch.build(root);
   function nearestDistance(lights, position) {
     let distance = Infinity;
@@ -835,11 +907,37 @@ export function buildWorld(scene, quality) {
   });
 
   const lights = addLights(scene, quality);
+  // Keep the light count constant while extinguishing broken fixtures. Changing
+  // visibility instead would rebuild the renderer's light-dependent shaders.
+  const fixtures = lights.points.map(light => {
+    const { x, z } = light.position;
+    const y = Math.abs(x) < HALL.x && Math.abs(z) < HALL.z ? HALL.top : WALL_H;
+    return { light, intensity: light.intensity, partId: ownerAt(x, y, z) };
+  });
   // Update the same array used by movement, cover and thrown-object physics.
   // Resting furniture is solid. Nothing invisible stays behind when lifted.
-  const permanent = colliders.length;
-  function syncFurniture(props) {
-    colliders.length = permanent;
+  const fixed = colliders.slice(), footprints = radar.slice();
+  let activeCount = colliders.length, broken = new Set();
+  function setBroken(ids) {
+    const next = new Set();
+    for (const id of ids) if (Number.isInteger(id) && parts[id]) next.add(id);
+    const changed = [];
+    for (const id of next) if (!broken.has(id)) changed.push(id);
+    for (const id of broken) if (!next.has(id)) changed.push(id);
+    if (!changed.length) return false;
+    broken = next;
+    batch.updateParts(changed, broken);
+    for (const { light, intensity, partId } of fixtures) light.intensity = broken.has(partId) ? 0 : intensity;
+    const dynamic = colliders.slice(activeCount);
+    colliders.length = radar.length = 0;
+    for (const c of fixed) if (!broken.has(c.partId)) colliders.push(c);
+    activeCount = colliders.length;
+    colliders.push(...dynamic);
+    for (const r of footprints) if (!broken.has(r.partId)) radar.push(r);
+    return true;
+  }
+  function syncFurniture(props, extra = []) {
+    colliders.length = activeCount;
     for (const p of props.values()) {
       const { half, solid } = PROPS[p.type];
       if (!solid || p.state !== 'rest') continue;
@@ -847,8 +945,9 @@ export function buildWorld(scene, quality) {
       colliders.push({ x: p.x, y: p.y - half[1] + solid / 2, z: p.z, propId: p.id,
         hx: chair ? 0.27 : half[0], hy: solid / 2, hz: chair ? 0.27 : half[2] });
     }
+    colliders.push(...extra);
   }
-  return { root, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
+  return { root, parts, setBroken, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
 }
 
 // yaw -PI/2 faces +x (towards the enemy), +PI/2 faces -x.

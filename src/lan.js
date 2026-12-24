@@ -5,7 +5,7 @@ export function openLan(accept, lost) {
   if (!/^[a-f0-9]{32}$/.test(token || '')) return { ready: Promise.resolve('failed') };
   const url = new URL('/office', location.origin);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url, 'mw-v7-' + token);
+  const socket = new WebSocket(url, 'mw-v8-' + token);
   const channels = new Map();
   const timer = setTimeout(() => socket.close(), 8000);
   let resolveRole, role;

@@ -17,7 +17,7 @@ const server = http.createServer((req, res) => {
   if (pathname === '/') pathname = '/index.html';
   if (lan) {
     // Do not expose the working tree or other installed packages to the LAN.
-    if (!/^\/(?:index\.html|styles\.css|src\/[\w-]+\.js|assets\/[\w.-]+|vendor\/peerjs-[\w.]+\.js|three\/(?:build\/three\.module|examples\/jsm\/[\w/-]+)\.js)$/.test(pathname)) {
+    if (!/^\/(?:index\.html|styles\.css|src\/[\w-]+\.js|assets\/(?:[\w.-]+|yard\/[\w-]+\.webp)|vendor\/peerjs-[\w.]+\.js|three\/(?:build\/three\.module|examples\/jsm\/[\w/-]+)\.js)$/.test(pathname)) {
       res.writeHead(404).end(); return;
     }
     if (pathname.startsWith('/three/')) pathname = '/node_modules' + pathname;

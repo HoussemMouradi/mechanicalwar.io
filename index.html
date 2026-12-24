@@ -8,39 +8,48 @@
   <title>mechanical war.io - office warfare</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <!-- Bump this release key for CSS, the entry point, and all local imports together. -->
-  <link rel="stylesheet" href="styles.css?v=20261224-field">
+  <link rel="stylesheet" href="styles.css?v=20261224-demolition">
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./src/atrium.js": "./src/atrium.js?v=20261224-field",
-        "./src/audio.js": "./src/audio.js?v=20261224-field",
-        "./src/characters.js": "./src/characters.js?v=20261224-field",
-        "./src/finishes.js": "./src/finishes.js?v=20261224-field",
-        "./src/config.js": "./src/config.js?v=20261224-field",
-        "./src/fx.js": "./src/fx.js?v=20261224-field",
-        "./src/game.js": "./src/game.js?v=20261224-field",
-        "./src/graphics.js": "./src/graphics.js?v=20261224-field",
-        "./src/geometry.js": "./src/geometry.js?v=20261224-field",
-        "./src/gloves.js": "./src/gloves.js?v=20261224-field",
-        "./src/heads.js": "./src/heads.js?v=20261224-field",
-        "./src/host.js": "./src/host.js?v=20261224-field",
-        "./src/hud.js": "./src/hud.js?v=20261224-field",
-        "./src/lan.js": "./src/lan.js?v=20261224-field",
-        "./src/main.js": "./src/main.js?v=20261224-field",
-        "./src/motion.js": "./src/motion.js?v=20261224-field",
-        "./src/motors.js": "./src/motors.js?v=20261224-field",
-        "./src/menu.js": "./src/menu.js?v=20261224-field",
-        "./src/net.js": "./src/net.js?v=20261224-field",
-        "./src/props.js": "./src/props.js?v=20261224-field",
-        "./src/studio.js": "./src/studio.js?v=20261224-field",
-        "./src/supplies.js": "./src/supplies.js?v=20261224-field",
-        "./src/survival.js": "./src/survival.js?v=20261224-field",
-        "./src/textures.js": "./src/textures.js?v=20261224-field",
-        "./src/touch.js": "./src/touch.js?v=20261224-field",
-        "./src/weapons.js": "./src/weapons.js?v=20261224-field",
-        "./src/world.js": "./src/world.js?v=20261224-field"
+        "./src/atrium.js": "./src/atrium.js?v=20261224-demolition",
+        "./src/audio.js": "./src/audio.js?v=20261224-demolition",
+        "./src/breakaway.js": "./src/breakaway.js?v=20261224-demolition",
+        "./src/characters.js": "./src/characters.js?v=20261224-demolition",
+        "./src/config.js": "./src/config.js?v=20261224-demolition",
+        "./src/debris.js": "./src/debris.js?v=20261224-demolition",
+        "./src/demolition.js": "./src/demolition.js?v=20261224-demolition",
+        "./src/district.js": "./src/district.js?v=20261224-demolition",
+        "./src/driving.js": "./src/driving.js?v=20261224-demolition",
+        "./src/finishes.js": "./src/finishes.js?v=20261224-demolition",
+        "./src/fleet.js": "./src/fleet.js?v=20261224-demolition",
+        "./src/fuel.js": "./src/fuel.js?v=20261224-demolition",
+        "./src/fx.js": "./src/fx.js?v=20261224-demolition",
+        "./src/game.js": "./src/game.js?v=20261224-demolition",
+        "./src/geometry.js": "./src/geometry.js?v=20261224-demolition",
+        "./src/gloves.js": "./src/gloves.js?v=20261224-demolition",
+        "./src/graphics.js": "./src/graphics.js?v=20261224-demolition",
+        "./src/heads.js": "./src/heads.js?v=20261224-demolition",
+        "./src/host.js": "./src/host.js?v=20261224-demolition",
+        "./src/hud.js": "./src/hud.js?v=20261224-demolition",
+        "./src/lan.js": "./src/lan.js?v=20261224-demolition",
+        "./src/main.js": "./src/main.js?v=20261224-demolition",
+        "./src/menu.js": "./src/menu.js?v=20261224-demolition",
+        "./src/motion.js": "./src/motion.js?v=20261224-demolition",
+        "./src/motors.js": "./src/motors.js?v=20261224-demolition",
+        "./src/net.js": "./src/net.js?v=20261224-demolition",
+        "./src/props.js": "./src/props.js?v=20261224-demolition",
+        "./src/studio.js": "./src/studio.js?v=20261224-demolition",
+        "./src/supplies.js": "./src/supplies.js?v=20261224-demolition",
+        "./src/survival.js": "./src/survival.js?v=20261224-demolition",
+        "./src/tanks.js": "./src/tanks.js?v=20261224-demolition",
+        "./src/textures.js": "./src/textures.js?v=20261224-demolition",
+        "./src/touch.js": "./src/touch.js?v=20261224-demolition",
+        "./src/weapons.js": "./src/weapons.js?v=20261224-demolition",
+        "./src/world.js": "./src/world.js?v=20261224-demolition",
+        "./src/yard.js": "./src/yard.js?v=20261224-demolition"
       }
     }
   </script>
@@ -125,7 +134,8 @@
       <span><kbd>Space</kbd> jump</span>
       <span><kbd>Ctrl</kbd> crouch (crouch mid-air to jump onto desks)</span>
       <span><kbd>Shift</kbd> walk (silent)</span>
-      <span><kbd>E</kbd> pick up / grab</span>
+      <span><kbd>E</kbd> pick up / grab / enter or exit vehicle</span>
+      <span><kbd>Space</kbd> brake · <kbd>LMB</kbd> lift blade or scoop</span>
       <span><kbd>LMB</kbd> fire / throw</span>
       <span><kbd>RMB</kbd> AWP scope</span>
       <span><kbd>R</kbd> reload</span>
@@ -133,6 +143,7 @@
       <span><kbd>B</kbd> energy boost</span>
       <span><kbd>F</kbd> frag grenade</span>
       <span><kbd>X</kbd> smoke grenade</span>
+      <span><kbd>M</kbd> Molotov</span>
       <span><kbd>G</kbd> drop</span>
       <span><kbd>1</kbd>-<kbd>4</kbd> weapons</span>
       <span><kbd>V</kbd> emote</span>
@@ -243,6 +254,7 @@
       <div class="supply-slot empty" title="Energy: 3 seconds, +40 boost"><kbd>B</kbd><span>ENERGY</span><b id="energyCount">0</b></div>
       <div class="supply-slot empty" title="Frag grenade: 3 second fuse"><kbd>F</kbd><span>FRAG</span><b id="fragCount">0</b></div>
       <div class="supply-slot empty" title="Smoke grenade: 16 seconds of cover"><kbd>X</kbd><span>SMOKE</span><b id="smokeCount">0</b></div>
+      <div class="supply-slot empty" title="Molotov: ignites on impact"><kbd>M</kbd><span>MOLOTOV</span><b id="molotovCount">0</b></div>
     </div>
     <div id="hpBox">
       <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7z"/></svg>
@@ -298,6 +310,6 @@
     })();
   </script>
   <script src="vendor/peerjs-1.5.4.min.js"></script>
-  <script type="module" src="src/main.js?v=20261224-field"></script>
+  <script type="module" src="src/main.js?v=20261224-demolition"></script>
 </body>
 </html>

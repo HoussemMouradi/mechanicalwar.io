@@ -24,8 +24,8 @@ export class Hud {
     c.width = (b.maxX - b.minX) * s; c.height = (b.maxZ - b.minZ) * s;
     const x = c.getContext('2d');
     x.fillStyle = 'rgba(40,48,58,.9)'; x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = 'rgba(255,122,26,.18)'; x.fillRect(0, 0, 12 * s, c.height);
-    x.fillStyle = 'rgba(47,140,255,.18)'; x.fillRect(c.width - 12 * s, 0, 12 * s, c.height);
+    x.fillStyle = 'rgba(255,122,26,.18)'; x.fillRect((-40 - b.minX) * s, (-28 - b.minZ) * s, 12 * s, 56 * s);
+    x.fillStyle = 'rgba(47,140,255,.18)'; x.fillRect((28 - b.minX) * s, (-28 - b.minZ) * s, 12 * s, 56 * s);
     for (const r of this.world.radar) {
       x.fillStyle = r.glass ? 'rgba(140,200,255,.55)' : r.tall ? 'rgba(210,218,228,.95)' : 'rgba(120,132,146,.9)';
       x.fillRect((r.x - r.hx - b.minX) * s, (r.z - r.hz - b.minZ) * s, r.hx * 2 * s, r.hz * 2 * s);
@@ -47,6 +47,11 @@ export class Hud {
     ctx.drawImage(this.radarImg, b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
     ctx.fillStyle = 'rgba(152,165,178,.93)';
     for (const b of this.world.colliders) if (b.propId && b.hx > 0.5) {
+      ctx.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
+    }
+    for (const b of this.world.colliders) {
+      if (!b.vehicleId && !b.tankId) continue;
+      ctx.fillStyle = b.vehicleId ? '#ffd05d' : '#f55937';
       ctx.fillRect(b.x - b.hx, b.z - b.hz, b.hx * 2, b.hz * 2);
     }
     if (this.world.prizeAvailable) {
@@ -93,12 +98,12 @@ export class Hud {
     $('boostVal').textContent = Math.ceil(boost);
     $('boostBar').style.width = boost + '%';
     $('boostStat').classList.toggle('equipped', boost > 0);
-    for (const item of ['firstaid', 'bandage', 'energy', 'frag', 'smoke']) {
+    for (const item of ['firstaid', 'bandage', 'energy', 'frag', 'smoke', 'molotov']) {
       const count = me.bag?.[item] || 0;
       $(`${item}Count`).textContent = count;
       $(`${item}Count`).closest('.supply-slot').classList.toggle('empty', !count);
     }
-    for (const [action, count] of [['heal', (me.bag?.firstaid || 0) + (me.bag?.bandage || 0)], ['boost', me.bag?.energy], ['frag', me.bag?.frag], ['smoke', me.bag?.smoke]]) {
+    for (const [action, count] of [['heal', (me.bag?.firstaid || 0) + (me.bag?.bandage || 0)], ['boost', me.bag?.energy], ['frag', me.bag?.frag], ['smoke', me.bag?.smoke], ['molotov', me.bag?.molotov]]) {
       const button = document.querySelector(`#touch [data-act="${action}"]`);
       if (button) { button.querySelector('small').textContent = count || 0; button.classList.toggle('empty', !count); }
     }
