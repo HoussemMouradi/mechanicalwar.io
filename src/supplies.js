@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const PALETTE = { vest1: 0x869367, vest2: 0x5fa0c7, helmet: 0x80927b, bandage: 0xe6d9b8, firstaid: 0x63bba0, energy: 0xe7ae4b, frag: 0xbd9963, smoke: 0xaebfcd };
+const PALETTE = { vest1: 0x869367, vest2: 0x5fa0c7, helmet: 0x80927b, bandage: 0xe6d9b8, firstaid: 0x63bba0, energy: 0xe7ae4b, frag: 0xbd9963, smoke: 0xaebfcd, molotov: 0xff883e };
 const material = (color, roughness = 0.72, metalness = 0.05) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
 function box(parent, size, pos, mat) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
@@ -9,6 +9,69 @@ function box(parent, size, pos, mat) {
 function cylinder(parent, radius, height, pos, mat, top = radius) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(top, radius, height, 12), mat);
   m.position.set(...pos); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+}
+
+function addWickFlame(bottle) {
+  const profile = [[0, 0], [0.023, 0.01], [0.03, 0.033], [0.013, 0.074], [0, 0.113]];
+  const geometry = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 8);
+  const position = geometry.attributes.position;
+  const colors = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  for (let i = 0; i < position.count; i++) {
+    const t = position.getY(i) / 0.113;
+    position.setX(i, position.getX(i) + 0.042 * t + 0.011 * Math.sin(t * 6));
+    colors.setXYZ(i, 1, 0.94 * (1 - t) ** 2, 0.23 * (1 - t) ** 4);
+  }
+  geometry.setAttribute('color', colors);
+  const flame = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
+  flame.position.set(0.106, 0.38, 0);
+  const tongue = flame.clone();
+  tongue.scale.set(0.58, 0.65, 0.58);
+  tongue.rotation.z = 0.76;
+  tongue.position.set(0.103, 0.394, 0.005);
+  bottle.add(flame, tongue);
+}
+
+function addBottle(parent, lit, label, tape) {
+  // Pivot through the heavy part of the bottle while it tumbles in flight.
+  const bottle = new THREE.Group();
+  bottle.position.y = lit ? -0.16 : 0;
+  parent.add(bottle);
+  const profile = [
+    [0, 0.008], [0.051, 0], [0.061, 0.005], [0.064, 0.015], [0.064, 0.212],
+    [0.061, 0.23], [0.05, 0.245], [0.03, 0.261], [0.024, 0.28],
+    [0.023, 0.352], [0.029, 0.355], [0.029, 0.371], [0.024, 0.375], [0, 0.375],
+  ];
+  const glass = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 16);
+  const body = new THREE.Mesh(glass, material(0x26482c, 0.17, 0.22));
+  body.castShadow = body.receiveShadow = true;
+  bottle.add(body);
+
+  const cloth = material(0xe7d2a2);
+  cylinder(bottle, 0.067, 0.112, [0, 0.123, 0], cloth);
+  cylinder(bottle, 0.069, 0.075, [0, 0.123, 0], label);
+  const symbol = new THREE.Shape();
+  symbol.moveTo(0, 0.022);
+  symbol.bezierCurveTo(0.014, 0.01, 0.004, 0.004, 0.013, 0.002);
+  symbol.bezierCurveTo(0.017, -0.021, -0.018, -0.021, -0.011, 0.006);
+  symbol.lineTo(-0.006, 0);
+  symbol.quadraticCurveTo(-0.008, 0.01, 0, 0.022);
+  const icon = new THREE.ShapeGeometry(symbol, 4);
+  for (const side of [-1, 1]) {
+    box(bottle, [0.047, 0.047, 0.005], [0, 0.123, side * 0.069], cloth).rotation.z = Math.PI / 4;
+    const decal = new THREE.Mesh(icon, tape);
+    decal.position.set(0, 0.123, side * 0.072);
+    if (side < 0) decal.rotation.y = Math.PI;
+    bottle.add(decal);
+  }
+  cylinder(bottle, 0.027, 0.041, [0, 0.323, 0], tape);
+  const wick = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.37, 0), new THREE.Vector3(0.018, 0.415, 0),
+    new THREE.Vector3(0.069, 0.427, -0.009), new THREE.Vector3(0.112, 0.398, 0),
+  ]);
+  const rag = new THREE.Mesh(new THREE.TubeGeometry(wick, 8, 0.015, 5), cloth);
+  rag.castShadow = rag.receiveShadow = true;
+  bottle.add(rag);
+  if (lit) addWickFlame(bottle);
 }
 
 /** Original, inexpensive models: recognizable equipment rather than colored placeholder cubes. */
@@ -70,6 +133,8 @@ export function buildSupply(kind, { marker = true } = {}) {
     cylinder(g, 0.067, 0.035, [0, 0.15, 0], dark);
     cylinder(g, 0.045, 0.035, [0, 0.26, 0], metal);
     box(g, [0.03, 0.018, 0.12], [0, 0.281, 0.025], dark);
+  } else if (kind === 'molotov') {
+    addBottle(g, !marker, fabric, dark);
   }
   if (marker) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.34, 32), new THREE.MeshBasicMaterial({ color: PALETTE[kind], transparent: true, opacity: 0.46, depthWrite: false }));
