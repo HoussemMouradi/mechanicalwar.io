@@ -7,6 +7,7 @@ import { buildTank, disposeTank } from './tanks.js';
 import { clearSegment } from './survival.js';
 import { footprint } from './driving.js';
 import { Crumple } from './crumple.js';
+import { breachEdges, damagedSurface } from './fracture.js';
 import { Rubble } from './rubble.js';
 import { propBox } from './demolition.js';
 
@@ -22,6 +23,8 @@ export class District {
     this.burning = new Map();
     this.broken = new Set();
     this.dents = new Map();
+    this.surfaces = new Map();
+    this.sheets = new Set();
     this.crumple = new Crumple(game.world);
     this.rubble = new Rubble(game.scene, game.world.colliders);
     this.breakaway = new Breakaway(game.scene, game.world.colliders);
@@ -31,34 +34,71 @@ export class District {
 
   get ride() { return this.vehicles.get(this.game.me.vehicle); }
 
-  reset({ broken = [], dents = [], district } = {}) {
+  reset({ broken = [], dents = [], scars = [], district } = {}) {
     this.rubble.clear();
+    for (const id of this.surfaces.keys()) this.surface(id, null);
+    for (const [id, hits] of scars) this.surface(id, hits);
     this.dents = new Map(dents);
     this.crumple.sync(this.dents, true);
     this.breakaway.clear();
     this.game.fx.clear();
     audio.stopLoops();
     this.broken = new Set(broken);
+    this.updateEdges();
     this.applyCover();
     this.sync(district || { fleet: [], tanks: [], fires: [] }, true);
   }
 
   applyCover() {
-    this.game.world.setBroken(this.broken, this.dents);
+    this.game.world.setBroken(this.broken, this.dents, this.sheets);
     this.game.hud.buildRadarImage();
   }
 
-  demolish(changes, dents = []) {
+  updateEdges() {
+    const { world } = this.game;
+    if (this.edges) {
+      this.edges.removeFromParent();
+      this.edges.geometry.dispose();
+    }
+    this.edges = breachEdges(world.parts, this.broken);
+    if (this.edges) world.root.add(this.edges);
+  }
+
+  surface(id, hits) {
+    const previous = this.surfaces.get(id);
+    if (previous) {
+      previous.mesh.removeFromParent();
+      previous.mesh.geometry.dispose();
+      this.surfaces.delete(id);
+      this.sheets.delete(id);
+    }
+    if (!hits) return;
+    const { world } = this.game;
+    const part = world.parts[id];
+    const mesh = damagedSurface(part, hits);
+    if (part.kind === 'metal') this.sheets.add(id);
+    this.surfaces.set(id, { hits, mesh });
+    world.root.add(mesh);
+  }
+
+  demolish(changes, dents = [], scars = []) {
     const { world, props, propInstances, fx, camera } = this.game;
-    let cover = dents.length > 0, furniture = false;
+    let cover = dents.length > 0, furniture = false, masonry = false;
     for (const [id, dent] of dents) {
       if (dent) {
-        fx.clearDecals(world.parts[id]);
+        const box = world.parts[id];
+        fx.clearDecals(box);
         this.dents.set(id, dent);
+        const { axis, sign, offset, height = 0.5, amount } = dent;
+        const point = vec(box.x + box.hx * (axis === 'x' ? sign : offset),
+          box.y + box.hy * (2 * height - 1), box.z + box.hz * (axis === 'z' ? sign : offset));
+        if (camera.position.distanceToSquared(point) < 900) {
+          fx.strike({ point: point.toArray(), face: sign * (axis === 'x' ? 1 : 3), amount }, 'metal');
+        }
       } else this.dents.delete(id);
     }
     if (dents.length) this.crumple.sync(this.dents);
-    for (const [id, source, spawn, impulse] of changes) {
+    for (const [id, source, spawn, impulse, impact] of changes) {
       const p = props.get(id);
       if (p) {
         furniture = true;
@@ -70,6 +110,7 @@ export class District {
         p.mesh.visible = !!spawn;
       } else {
         cover = true;
+        if (world.parts[id]?.kind === 'concrete') masonry = true;
         if (source) this.broken.add(id); else this.broken.delete(id);
       }
       if (!source) continue;
@@ -79,10 +120,23 @@ export class District {
       if (camera.position.distanceToSquared(pos) > 2500) continue;
       const origin = vec(...source);
       const kind = p?.type === 'desk' ? 'wood' : p?.type === 'monitor' ? 'glass' : b.kind || 'prop';
-      if (camera.position.distanceToSquared(pos) < 900) this.rubble.break(b, p, origin, impulse);
+      if (camera.position.distanceToSquared(pos) < 900) {
+        this.rubble.break(b, p, origin, impulse, impact, this.surfaces.get(id)?.hits);
+      }
+      if (impact?.force && kind !== 'wood') fx.strike(impact, kind);
       fx.fracture(pos, vec(2 * b.hx, 2 * b.hy, 2 * b.hz), kind, origin);
       audio.fracture(pos, kind);
     }
+    for (const [id, hits] of scars) {
+      const part = world.parts[id];
+      if (part.kind === 'metal' && this.sheets.has(id) !== !!hits) cover = true;
+      this.surface(id, hits);
+      if (!hits) continue;
+      fx.clearDecals(part);
+      const last = hits.at(-1);
+      if (camera.position.distanceToSquared(vec(...last.point)) < 900) fx.strike(last, part.kind);
+    }
+    if (masonry) this.updateEdges();
     if (cover) this.applyCover();
     if (furniture) propInstances.syncContacts(props);
     this.syncColliders();
@@ -110,7 +164,7 @@ export class District {
     const push = vec(center.x * 2, 0, center.z).normalize().multiplyScalar(2 + severity * 3);
     push.y = 2 + severity * 3;
     push.applyQuaternion(loose.quaternion);
-    this.rubble.launch(loose, pos, size, push, true);
+    this.rubble.launch(loose, pos, size, push, { fromVehicle: true });
   }
 
   sync({ fleet, tanks, fires }, silent = false) {

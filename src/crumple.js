@@ -19,16 +19,25 @@ function fold(shell) {
     const near = (depth + 1) / 2;
     const focus = Math.max(0, 1 - Math.abs(lateral - offset) * 1.4);
     const buckle = Math.sin(Math.PI * height);
-    const pleat = Math.sin(5 * Math.PI * height + lateral * 2 + depth);
+    const strike = height - (dent.height ?? 0.5);
+    const seam = strike + 0.135 * Math.abs(lateral - offset) + 0.032 * Math.sin(9 * lateral);
+    // Narrow creases gather around the blade or round. At full collapse the
+    // rails kink and gather instead of leaving a rectangular metal mat.
+    const ridge = Math.max(0, 1 - Math.abs(seam) * 6.5);
+    const pleat = 1 - 2 * Math.abs(Math.sin(9 * seam + 0.85 * depth));
+    const kink = Math.abs(Math.sin(6 * lateral - 3 * depth));
     // Keep the far rail anchored. Accordion folds gather around the strike,
     // with a shallow depression through the roof above the point of contact.
     const crush = compression * (DENT_TRAVEL + 0.22 * collapse);
-    const indent = near * compression * buckle * (0.32 * focus + 0.115 * (1 + pleat));
+    const indent = near * compression * (buckle * (0.22 * focus + 0.085 * (1 + pleat))
+      + 0.46 * focus * ridge + collapse * (0.16 + 0.27 * kink));
     const u = sign * (half * (depth - 2 * near * crush) - indent);
-    const w = lateral * (cross - compression * buckle * (0.08 + 0.07 * pleat));
+    const w = lateral * (cross - compression * buckle * (0.095 + 0.075 * pleat)
+      - collapse * (0.09 + 0.23 * kink + 0.1 * Math.sin(7 * depth)));
     const ripple = Math.sin(11 * depth + 4 * lateral) + 0.6 * Math.sin(18 * lateral - 6 * depth);
-    const h = height * (2 * part.hy * (1 - collapse) + collapse * (0.13 + 0.055 * ripple)
-      - compression * (1 - collapse) * near * (0.11 + 0.43 * focus + 0.065 * ripple));
+    const h = height * (2 * part.hy * (1 - collapse) + collapse * (0.14 + 0.052 * ripple)
+      - compression * (1 - collapse) * near * (0.11 + 0.43 * focus + 0.065 * ripple
+        + buckle * (0.13 * pleat - 0.21 * ridge * focus)));
     position.setXYZ(i, alongX ? u : w, h, alongX ? w : u);
   }
   position.needsUpdate = true;

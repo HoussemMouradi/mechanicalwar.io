@@ -605,6 +605,75 @@ test('late join sees the same breach, missing chair, driver, crushed blade, fire
   expect(errors.flat()).toEqual([]);
 });
 
+test('concrete fractures at the strike and steel buckles as one sheet, including after a join', async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const result = await page.evaluate(() => {
+    const g = window.mw.game, d = g.district, h = g.host;
+    const concrete = g.world.parts.find(b => b.kind === 'concrete' && b.x === 6.8 && b.z === 32);
+    const steel = g.world.parts.find(b => b.kind === 'metal' && b.z === 8 && b.x === 59.005 && b.hy > 1.6);
+    const crate = g.world.parts.find(b => b.kind === 'wood' && b.z === 34.3 && b.x === 18.7);
+    const solid = part => g.world.colliders.some(b => b.partId === part.id);
+    const hit = (b, fraction) => {
+      const origin = [b.x, b.y, b.z + 4];
+      g.camera.position.set(...origin);
+      h.demolition.hit({ partId: b.id }, b.hp * fraction, null, origin, [0, 1, -6], [b.x - 0.35, b.y, b.z + b.hz]);
+      h.demolition.step(0);
+    };
+    hit(concrete, 0.68);
+    hit(steel, 0.68);
+    const snapshot = h.mapState();
+    const surface = id => d.surfaces.get(id).mesh.geometry.attributes.position;
+    const dent = surface(steel.id).array.slice();
+    d.reset(snapshot);
+    const join = { cracks: surface(concrete.id).count, dent: dent.every((v, i) => v === surface(steel.id).array[i]),
+      cover: solid(concrete) && solid(steel), debris: d.rubble.pieces.length, sheets: d.sheets.size };
+    hit(concrete, 0.8);
+    const chunks = d.rubble.pieces.slice();
+    const volumes = new Set(chunks.map(p => p.body.mass));
+    const shapes = chunks.every(({ body, mesh }) => mesh.name === 'concrete' && body.shapes[0].faces.length >= 5);
+    const start = chunks[0].body.position.clone();
+    const edges = d.edges?.geometry.attributes.position.count;
+    hit(steel, 0.8);
+    const sheets = d.rubble.pieces.filter(p => p.mesh.name === 'steel');
+    const plate = sheets[0], geometry = plate.mesh.geometry;
+    const before = geometry.attributes.position.array.slice();
+    let released = false;
+    geometry.addEventListener('dispose', () => { released = true; });
+    for (let i = 0; i < 120; i++) d.rubble.update(1 / 60);
+    const motion = { rubble: start.distanceTo(chunks[0].body.position), fell: plate.mesh.position.y < steel.y - 0.25,
+      folded: before.some((v, i) => Math.abs(v - geometry.attributes.position.array[i]) > 0.4),
+      finite: d.rubble.pieces.every(p => p.mesh.position.toArray().every(Number.isFinite)) };
+    const breached = !solid(concrete) && !solid(steel) && !d.sheets.size && !d.surfaces.size;
+    hit(crate, 1.2);
+    const planks = d.rubble.pieces.filter(p => p.mesh.name === 'wood');
+    const split = planks.length > 1 && planks.every(p => {
+      p.mesh.geometry.computeBoundingBox();
+      const { min, max } = p.mesh.geometry.boundingBox;
+      return max.z - min.z < 0.1;
+    });
+    d.rubble.update(15);
+    h.demolition.step(120);
+    return { join, shapes, split, masses: volumes.size, count: chunks.length, edges, motion, breached,
+      sheets: sheets.length, released, repaired: solid(steel) && solid(concrete) && !d.edges };
+  });
+  expect(result.join).toMatchObject({ cover: true, dent: true, debris: 0, sheets: 1 });
+  expect(result.join.cracks).toBeGreaterThan(0);
+  expect(result.shapes).toBe(true);
+  expect(result.breached).toBe(true);
+  expect(result.split).toBe(true);
+  expect(result.masses).toBeGreaterThan(3);
+  expect(result.count).toBeGreaterThan(6);
+  expect(result.edges).toBeGreaterThan(0);
+  expect(result.sheets).toBe(1);
+  expect(result.motion).toMatchObject({ folded: true, fell: true, finite: true });
+  expect(result.motion.rubble).toBeGreaterThan(0.1);
+  expect(result.repaired).toBe(true);
+  expect(result.released).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('freight buckles, loses cover and drops its stack, furniture separates and settles', async ({ page }) => {
   test.setTimeout(120000);
   const errors = collectErrors(page);

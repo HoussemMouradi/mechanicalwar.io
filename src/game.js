@@ -1129,7 +1129,7 @@ export class Game {
     const m = this.me;
     switch (msg.type) {
       case 'district': this.district.sync(msg.district); break;
-      case 'demolition': this.district.demolish(msg.changes, msg.dents); break;
+      case 'demolition': this.district.demolish(msg.changes, msg.dents, msg.scars); break;
       case 'dismount':
         if (msg.id === m.id) {
           m.vehicle = null;
@@ -1216,7 +1216,7 @@ export class Game {
         const pos = v3().fromArray(msg.p);
         if (!msg.id) {
           audio.impact(pos, true);
-          this.fx.impact(pos, new THREE.Vector3(0, 1, 0), 'wall');
+          this.fx.impact(pos, new THREE.Vector3(0, 1, 0), 'metal');
           this.shake = Math.max(this.shake, 0.09 - pos.distanceTo(this.camera.position) * 0.006);
           break;
         }

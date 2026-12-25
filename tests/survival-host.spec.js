@@ -677,6 +677,51 @@ test('only closing speed causes a shove, once per contact, including reverse', (
   expect(hits[0].shove[1]).toBeGreaterThan(0);
 });
 
+test('material strikes keep the hit face and a bounded damage history through joins and repairs', () => {
+  const { host, a, b, messages } = fixture();
+  const panel = { id: 0, partId: 0, x: 0, y: 1.5, z: -4, hx: 2, hy: 1.5, hz: 0.15, kind: 'concrete', hp: 150 };
+  host.world.parts = [panel];
+  host.world.colliders.push(panel);
+  host.seed();
+  const d = host.demolition;
+  host.handle(a.id, { type: 'fire', w: 'glock', e: [[-1.2, 1.25, -3.85]], o: [0, 1.64, 0] });
+  d.step(0);
+  const initial = host.welcome(b).scars;
+  expect(initial).toMatchObject([[0, [{ face: 3, point: [-1.2, 1.25, -3.85] }]]]);
+  expect(messages.find(m => m.type === 'demolition').scars).toEqual(initial);
+  d.hit(panel, 20, a, [-1.19, 1.25, -1]);
+  expect(d.scars.get(0)).toHaveLength(1);
+  expect(d.scars.get(0)[0].amount).toBeGreaterThan(initial[0][1][0].amount);
+  for (const x of [-0.7, 0.4, 1.5]) d.hit(panel, 15, a, [x, 1, -8]);
+  expect(d.scars.get(0)).toHaveLength(3);
+  expect(d.scars.get(0).at(-1)).toMatchObject({ face: -3, point: [1.5, 1, -4.15] });
+  expect(host.welcome(b).broken).toEqual([]);
+  d.step(120);
+  expect(host.welcome(b).scars).toEqual([]);
+  expect(messages.at(-1).scars).toEqual([[0, null]]);
+  expect(d.damage.size).toBe(0);
+});
+
+test('a loader hits at bucket height and unsupported siding falls without a second blast', () => {
+  const { host, a, messages } = fixture();
+  const pier = { id: 0, partId: 0, kind: 'concrete', hp: 150, x: 4, y: 1, z: -6, hx: 0.2, hy: 1, hz: 2 };
+  const wall = { ...pier, id: 1, partId: 1, kind: 'metal', hp: 110, y: 3, supports: [0] };
+  host.world.parts = [pier, wall];
+  host.seed();
+  const d = host.demolition;
+  d.hit(wall, 65, a, [1, 3, -6]);
+  expect(host.welcome(a).scars).toMatchObject([[1, [{ face: -1 }]]]);
+  const v = host.driving.vehicles.get('loader-1');
+  Object.assign(v, { owner: a.id, x: 1, z: -5, tool: 0.5 });
+  expect(host.crush(pier, v, 11, -1, 0)).toBe(true);
+  d.step(0);
+  const msg = messages.find(m => m.type === 'demolition');
+  expect(msg.changes[0][4]).toMatchObject({ face: -1, point: [3.8, 1.175, -5], force: 2 });
+  expect(msg.changes[1][4].force).toBe(0);
+  expect(host.welcome(a).scars).toEqual([]);
+  expect(host.welcome(a).broken).toEqual([0, 1]);
+});
+
 test('shots dent freight, then a ram folds the entire stack until the footprint clears', () => {
   const { host, a, b, messages } = fixture();
   const base = { id: 0, partId: 0, kind: 'metal', container: true, hp: 210, x: 0, y: 1.3, z: -6, hx: 3.05, hy: 1.3, hz: 1.22 };

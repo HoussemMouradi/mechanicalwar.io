@@ -62,7 +62,8 @@ export class Host {
   }
 
   mapState() {
-    return { district: this.district(), broken: [...this.demolition.broken.keys()], dents: [...this.demolition.dents] };
+    return { district: this.district(), broken: [...this.demolition.broken.keys()],
+      dents: [...this.demolition.dents], scars: [...this.demolition.scars] };
   }
 
   crush(c, v, speed, nx = v.sin, nz = v.cos) {
@@ -81,7 +82,8 @@ export class Host {
       this.launch(prop, driver?.id, [prop.x, prop.y, prop.z], impulse, kick, false);
       return true;
     }
-    return this.demolition.hit(c, power, driver, [v.x, 1, v.z], impulse);
+    const height = v.kind === 'car' ? 0.62 : v.kind === 'loader' ? 0.35 + 1.65 * v.tool : 0.5 + 0.87 * v.tool;
+    return this.demolition.hit(c, power, driver, [v.x, height, v.z], impulse);
   }
 
   scorch(x, y, z, radius, damage, attacker) {
