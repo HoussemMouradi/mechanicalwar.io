@@ -6,6 +6,7 @@ import { beveledBoxGeo } from './geometry.js';
 // Large local fragments collide and stack. The host owns cover and damage,
 // so optional detail on a slow client cannot change a shot or a score.
 const LIMIT = 36;
+const VEHICLE = 2;
 const block = beveledBoxGeo(1, 1, 1, 0.035);
 const fallback = new THREE.MeshStandardMaterial({ color: 0x999693, roughness: 0.91 });
 const random = () => Math.random() * 2 - 1;
@@ -59,11 +60,14 @@ export class Rubble {
     }
   }
 
-  launch(mesh, pos, size, push) {
+  launch(mesh, pos, size, push, fromVehicle = false) {
     if (this.pieces.length >= LIMIT) this.remove(this.pieces.shift());
     const half = size.clone().multiplyScalar(0.46).clampScalar(0.025, 5);
     const mass = THREE.MathUtils.clamp(size.x * size.y * size.z * 130, 0.6, 140);
     const body = new Body({
+      // Bodywork starts inside a moving vehicle's coarse obstacle box.
+      // Let it clear the hull without disabling floor, wall or debris contacts.
+      collisionFilterMask: fromVehicle ? ~VEHICLE : -1,
       mass, shape: new Box(new Vec3(half.x, half.y, half.z)),
       angularDamping: 0.26, linearDamping: 0.17, sleepSpeedLimit: 0.32, sleepTimeLimit: 0.4,
     });
@@ -76,7 +80,7 @@ export class Rubble {
     this.world.addBody(body);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    this.pieces.push({ body, mesh, life: 9 + Math.random() * 3, scale: mesh.scale.clone() });
+    this.pieces.push({ body, mesh, life: 9 + Math.random() * 3, scale: mesh.scale.clone(), clearance: fromVehicle ? 0.35 : 0 });
     this.refresh = 0;
   }
 
@@ -97,6 +101,7 @@ export class Rubble {
           previous.shapes[0].halfExtents.almostEquals({ x: box.hx, y: box.hy, z: box.hz })) continue;
       if (previous) this.world.removeBody(previous);
       const body = new Body({ shape: new Box(new Vec3(box.hx, box.hy, box.hz)) });
+      if (box.vehicleId != null) body.collisionFilterGroup = VEHICLE;
       body.position.copy(box);
       this.world.addBody(body);
       this.obstacles.set(key, body);
@@ -118,6 +123,10 @@ export class Rubble {
     this.world.step(1 / 60, Math.min(dt, 0.1), 6);
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i], { mesh, body, scale } = piece;
+      if (piece.clearance > 0) {
+        piece.clearance -= Math.min(0.1, dt);
+        if (piece.clearance <= 0) body.collisionFilterMask = -1;
+      }
       piece.life -= dt;
       if (piece.life <= 0) {
         this.remove(piece);

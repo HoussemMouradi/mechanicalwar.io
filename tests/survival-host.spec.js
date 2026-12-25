@@ -456,6 +456,91 @@ test('only a host-swept rocket can cause an RPG breach, even when the shooter dr
   expect(messages.find(m => m.type === 'blast').p[2]).toBeCloseTo(-3.85, 1);
 });
 
+test('bodywork records the normal impact, keeps earlier folds and resets on replacement', () => {
+  const { host, a } = fixture();
+  const d = host.driving, v = d.vehicles.get('garage'); // Faces +Z.
+  d.hit(v.id, 5, a);
+  Object.assign(v, { vx: 21, vz: 2 });
+  d.wall(v, 0, -1, 0.01);
+  expect(v.crush).toEqual({});
+
+  v.vz = 8;
+  d.wall(v, 0, -1, 0.01);
+  const first = host.welcome(a).district.fleet.find(item => item.id === v.id);
+  expect(first.crush.front).toBeGreaterThan(0);
+  expect(first.crush.front).toBeLessThan(0.4);
+  v.vz = 8;
+  d.wall(v, 0, -1, 0.01);
+  expect(v.crush.front).toBeGreaterThan(first.crush.front);
+  v.vx = 17;
+  d.wall(v, -1, 0, 0.01);
+  expect(v.crush.left).toBeGreaterThan(0.7);
+  expect(first.crush.left).toBeUndefined();
+  v.vz = -19;
+  d.wall(v, 0, 1, 0.01);
+  expect(v.crush.rear).toBeGreaterThan(0.8);
+  expect(v.crush.right).toBeUndefined();
+  d.hit(v.id, 2000, a);
+  expect(v.health).toBe(0);
+  expect(v.crush.front).toBeGreaterThan(0);
+  d.step(120);
+  expect(v.health).toBe(1);
+  expect(v.crush).toEqual({});
+});
+
+test('a side impact folds both vehicles in local space, with less damage to heavier machinery', () => {
+  for (const kind of ['car', 'loader', 'dozer']) {
+    const { host, a } = fixture();
+    const d = host.driving;
+    const ram = d.vehicles.get('garage'), parked = d.vehicles.get(kind + '-1');
+    Object.assign(ram, { x: -19, z: 0, vz: 24 });
+    Object.assign(parked, { x: -19, z: ram.hz + parked.hx + 0.2 });
+    d.step(1 / 60);
+    expect(Object.keys(ram.crush)).toEqual(['front']);
+    expect(ram.crush.front).toBeGreaterThanOrEqual(kind === 'car' ? 0.45 : 0.86);
+    if (kind === 'car') expect(parked.crush).toEqual({ left: ram.crush.front });
+    else expect(parked.crush.left || 0).toBeLessThan(0.2);
+    const snapshot = host.welcome(a).district.fleet;
+    expect(snapshot.find(v => v.id === parked.id).crush).toEqual(parked.crush);
+    const before = structuredClone(parked.crush);
+    d.step(1 / 60);
+    expect(parked.crush).toEqual(before);
+  }
+});
+
+test('a head-on collision folds both hoods while vehicles moving apart stay intact', () => {
+  for (const speed of [-15, 15]) {
+    const { host } = fixture();
+    const d = host.driving;
+    const left = d.vehicles.get('car-1'), right = d.vehicles.get('car1');
+    Object.assign(left, { x: -2.05, z: 13, vx: speed });
+    Object.assign(right, { x: 2.05, z: 13, vx: -speed });
+    d.step(1 / 120);
+    expect(left.crush).toEqual(right.crush);
+    if (speed < 0) expect(left.crush).toEqual({});
+    else {
+      expect(Object.keys(left.crush)).toEqual(['front']);
+      expect(left.crush.front).toBeGreaterThan(0.6);
+    }
+  }
+});
+
+test('going through a window spares the hood while a solid wall folds it', () => {
+  const { host } = fixture();
+  const glass = { id: 0, partId: 0, kind: 'glass', hp: 10, x: -34.5, y: 1, z: 14.4, hx: 2, hy: 1, hz: 0.1 };
+  host.world.parts = [glass];
+  host.world.colliders.push(glass);
+  host.seed();
+  const d = host.driving, car = d.vehicles.get('garage');
+  car.vz = 23;
+  d.step(1 / 60);
+  expect(host.demolition.broken.has(0)).toBe(true);
+  expect(car.crush).toEqual({});
+  host.world.colliders.push({ ...glass, z: 14.85, partId: undefined, indestructible: true });
+  d.step(1 / 60);
+  expect(car.crush).toEqual({ front: 1 });
+});
+
 test('a dozer plows through live cover; wrecks eject drivers and return after two minutes', () => {
   const { host, a, messages } = fixture();
   Object.assign(host.world.bounds, { minX: -76, maxX: 76, minZ: -56, maxZ: 56 });

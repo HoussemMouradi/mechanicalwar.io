@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { beveledBoxGeo, trs } from './geometry.js';
+import { assemble, Bodywork, disposeSections, glazing } from './crash.js';
 
 const PI = Math.PI;
 const sides = [-1, 1];
@@ -91,6 +92,13 @@ function fleetMaterial() {
 // breaks up the burn front across neighbouring panels.
 class Part {
   pieces = [];
+  sections = [];
+
+  section(name, zone, threshold) {
+    const part = new Part();
+    this.sections.push({ name, zone, threshold, part });
+    return part;
+  }
 
   add(geometry, finish, transform) {
     if (transform) geometry.applyMatrix4(transform);
@@ -109,7 +117,8 @@ class Part {
       uv.setXY(i, u / swatches.length, v);
     }
     geometry.setAttribute('uv', uv);
-    this.pieces.push(geometry);
+    if (glass) this.sections.push(...glazing(geometry));
+    else this.pieces.push(geometry);
   }
 
   box(finish, w, h, d, ...pose) {
@@ -140,7 +149,9 @@ class Part {
   }
 
   geometry() {
-    return mergeGeometries(this.pieces);
+    if (!this.sections.length) return mergeGeometries(this.pieces);
+    const sections = this.sections.map(({ part, ...info }) => part ? { ...info, geometry: part.geometry() } : info);
+    return assemble(this.pieces, sections);
   }
 
   mount(parent, name, x = 0, y = 0, z = 0) {
@@ -241,25 +252,47 @@ function coupe(root) {
     [1.381, 0.667, -0.296, 1.015], [1.421, 0.647, -0.19, 0.9]]);
   shell(body, 'lacquer', [[1.364, 0.688, -0.341, 1.067], [1.445, 0.638, -0.197, 0.93],
     [1.485, 0.531, -0.035, 0.77], [1.5, 0.362, 0.104, 0.61]]);
-  body.panel('black', 1.38, 0.47, 3.95, 0, 0.388, 0);
-  body.panel('graphite', 1.62, 0.077, 0.264, 0, 0.192, -2.018);
-  body.panel('black', 0.982, 0.314, 0.159, 0, 0.422, -2.063);
-  for (let i = 0; i < 5; i++) body.box('steel', 0.88, 0.012, 0.02, 0, 0.305 + i * 0.052, -2.139);
-  body.box('chrome', 0.085, 0.085, 0.018, 0, 0.62, -2.103, 0, 0, PI / 4);
+  // The loft alone has no vertex rows across the bonnet to hold a crease.
+  const hood = new THREE.BoxGeometry(1.36, 0.018, 0.96, 12, 1, 16);
+  const p = hood.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    p.setXYZ(i, x, p.getY(i) + 0.86 + 0.145 * z - 0.014 * x * x, z - 1.455);
+  }
+  hood.computeVertexNormals();
+  body.add(hood, 'lacquer');
+  body.add(new THREE.BoxGeometry(1.374, 0.044, 2.3, 8, 1, 12), 'graphite', trs(0, 0.918, 0.333));
+  body.panel('black', 1.24, 0.116, 0.29, 0, 0.956, -0.645);
+  for (const s of sides) {
+    body.panel('graphite', 0.483, 0.29, 0.159, s * 0.352, 1.032, 0.282, 0.15);
+    body.panel('black', 0.231, 0.144, 0.145, s * 0.352, 1.222, 0.307);
+  }
+  body.panel('black', 1.302, 0.47, 3.95, 0, 0.388, 0);
+  // Leave the dark radiator and lamp recesses exposed after a hard hit.
+  body.add(new THREE.BoxGeometry(0.926, 0.261, 0.048, 10, 2, 1), 'graphite', trs(0, 0.413, -2.101));
+  const bumper = body.section('bumper', 'front', 0.69);
+  bumper.panel('graphite', 1.62, 0.077, 0.264, 0, 0.192, -2.018);
+  const grille = body.section('grille', 'front', 0.37);
+  grille.panel('black', 0.982, 0.314, 0.159, 0, 0.422, -2.063);
+  for (let i = 0; i < 5; i++) grille.box('steel', 0.88, 0.012, 0.02, 0, 0.305 + i * 0.052, -2.139);
+  grille.box('chrome', 0.085, 0.085, 0.018, 0, 0.62, -2.103, 0, 0, PI / 4);
   body.panel('black', 1.53, 0.206, 0.12, 0, 0.664, 2.046);
-  body.panel('graphite', 1.59, 0.173, 0.29, 0, 0.247, 1.99);
-  body.panel('graphite', 1.648, 0.046, 0.202, 0, 1.018, 1.941, -0.1);
+  const diffuser = body.section('diffuser', 'rear', 0.68);
+  diffuser.panel('graphite', 1.59, 0.173, 0.29, 0, 0.247, 1.99);
+  const spoiler = body.section('spoiler', 'rear', 0.54);
+  spoiler.panel('graphite', 1.648, 0.046, 0.202, 0, 1.018, 1.941, -0.1);
   body.box('tail', 0.65, 0.018, 0.05, 0, 0.697, 2.096);
-  body.panel('black', 0.495, 0.169, 0.049, 0, 0.444, 2.1);
-  body.box('white', 0.414, 0.126, 0.014, 0, 0.444, 2.126);
+  const plate = body.section('plate', 'rear', 0.28);
+  plate.panel('black', 0.495, 0.169, 0.049, 0, 0.444, 2.1);
+  plate.box('white', 0.414, 0.126, 0.014, 0, 0.444, 2.126);
   // Stencilled 404 plate and diffuser vanes.
   for (const x of [-0.11, 0, 0.11]) {
-    body.box('black', 0.016, 0.095, 0.004, x + 0.031, 0.444, 2.135);
-    body.box('black', 0.016, x ? 0.048 : 0.095, 0.004, x - 0.031, x ? 0.467 : 0.444, 2.135);
-    body.box('black', 0.063, 0.014, 0.004, x, x ? 0.445 : 0.404, 2.135);
-    if (!x) body.box('black', 0.063, 0.014, 0.004, 0, 0.484, 2.135);
+    plate.box('black', 0.016, 0.095, 0.004, x + 0.031, 0.444, 2.135);
+    plate.box('black', 0.016, x ? 0.048 : 0.095, 0.004, x - 0.031, x ? 0.467 : 0.444, 2.135);
+    plate.box('black', 0.063, 0.014, 0.004, x, x ? 0.445 : 0.404, 2.135);
+    if (!x) plate.box('black', 0.063, 0.014, 0.004, 0, 0.484, 2.135);
   }
-  for (let i = -2; i <= 2; i++) body.box('black', 0.022, 0.138, 0.215, i * 0.158, 0.212, 2.029, -0.16);
+  for (let i = -2; i <= 2; i++) diffuser.box('black', 0.022, 0.138, 0.215, i * 0.158, 0.212, 2.029, -0.16);
   for (const s of sides) {
     body.rod('lacquer', 0.044, [s * 0.735, 0.909, -0.79], [s * 0.593, 1.389, -0.181]);
     body.rod('lacquer', 0.081, [s * 0.717, 0.899, 1.4], [s * 0.57, 1.362, 0.865]);
@@ -267,12 +300,14 @@ function coupe(root) {
     body.rod('nickel', 0.012, [s * 0.8, 0.913, -0.638], [s * 0.735, 0.913, -0.794]);
     body.rod('nickel', 0.012, [s * 0.8, 0.913, 1.214], [s * 0.718, 0.913, 1.411]);
     body.box('black', 0.04, 0.524, 0.11, s * 0.738, 1.152, 0.417, -0.17, 0, s * 0.295);
-    body.panel('graphite', 0.15, 0.096, 0.143, s * 0.85, 1.006, -0.536, 0, s * -0.1);
-    body.box('nickel', 0.115, 0.065, 0.015, s * 0.85, 1.006, -0.462, 0, s * -0.1);
+    const mirror = body.section('mirror', s < 0 ? 'left' : 'right', 0.29);
+    mirror.panel('graphite', 0.15, 0.096, 0.143, s * 0.85, 1.006, -0.536, 0, s * -0.1);
+    mirror.box('nickel', 0.115, 0.065, 0.015, s * 0.85, 1.006, -0.462, 0, s * -0.1);
     body.box('black', 0.029, 0.048, 0.168, s * 0.881, 0.774, 0.333);
-    body.box('graphite', 0.075, 0.079, 1.78, s * 0.862, 0.194, 0);
-    body.box('graphite', 0.011, 0.09, 1.728, s * 0.887, 0.301, 0);
-    body.box('nickel', 0.011, 0.012, 1.728, s * 0.887, 0.371, 0);
+    const skirt = body.section('skirt', s < 0 ? 'left' : 'right', 0.72);
+    skirt.box('graphite', 0.075, 0.079, 1.78, s * 0.862, 0.194, 0);
+    skirt.box('graphite', 0.011, 0.09, 1.728, s * 0.887, 0.301, 0);
+    skirt.box('nickel', 0.011, 0.012, 1.728, s * 0.887, 0.371, 0);
     for (const z of [-1.3, 1.3]) {
       const arch = new THREE.TorusGeometry(0.397, 0.02, 5, 18, PI);
       body.add(arch, 'graphite', trs(s * 0.88, 0.338, z, 0, PI / 2));
@@ -284,32 +319,25 @@ function coupe(root) {
     for (let i = 0; i < 3; i++) {
       body.box('steel', 0.134, 0.012, 0.021, s * 0.68, 0.349 + 0.053 * i, -2.091, 0, s * -0.275);
     }
-    body.panel('black', 0.45, 0.143, 0.177, s * 0.561, 0.642, -2.003, 0, s * -0.218);
+    body.panel('graphite', 0.38, 0.116, 0.091, s * 0.567, 0.632, -2.019, 0, s * -0.218);
+    const lamp = body.section('lamp', 'front', s < 0 ? 0.53 : 0.84);
+    lamp.panel('black', 0.45, 0.143, 0.177, s * 0.561, 0.642, -2.003, 0, s * -0.218);
     for (const y of [0.621, 0.668]) {
-      body.box('headlight', 0.286, 0.022, 0.014, s * 0.532, y, -2.103, 0, s * -0.218);
+      lamp.box('headlight', 0.286, 0.022, 0.014, s * 0.532, y, -2.103, 0, s * -0.218);
     }
-    body.box('amber', 0.031, 0.076, 0.018, s * 0.725, 0.645, -2.061, 0, -s * 0.218);
-    body.panel('black', 0.182, 0.022, 0.358, s * 0.504, 0.84, -1.518, -0.145);
+    lamp.box('amber', 0.031, 0.076, 0.018, s * 0.725, 0.645, -2.061, 0, -s * 0.218);
+    body.add(new THREE.BoxGeometry(0.182, 0.022, 0.358, 2, 1, 7), 'black', trs(s * 0.504, 0.855, -1.518, -0.145));
     for (let i = 0; i < 5; i++) {
-      body.box('steel', 0.147, 0.014, 0.026, s * 0.504, 0.835 + i * 0.009, -1.642 + i * 0.061, -0.3);
+      body.box('steel', 0.147, 0.014, 0.026, s * 0.504, 0.853 + i * 0.009, -1.642 + i * 0.061, -0.3);
     }
-    body.box('graphite', 0.057, 0.196, 0.096, s * 0.517, 0.935, 1.93, 0.35);
+    spoiler.box('graphite', 0.057, 0.196, 0.096, s * 0.517, 0.935, 1.93, 0.35);
     for (let i = 0; i < 4; i++) {
       body.box('tail', 0.062, 0.116, 0.04, s * (0.387 + 0.094 * i), 0.664, 2.098, 0, 0, s * -0.28);
     }
     body.rod('chrome', 0.066, [s * 0.62, 0.236, 2.04], [s * 0.62, 0.236, 2.146], 16);
     body.rod('black', 0.052, [s * 0.62, 0.236, 2.14], [s * 0.62, 0.236, 2.15], 16);
   }
-  const chassis = body.mount(root, 'chassis');
-  const crushed = chassis.geometry.attributes.position.clone();
-  for (let i = 0; i < crushed.count; i++) {
-    const x = crushed.getX(i), y = crushed.getY(i), z = crushed.getZ(i);
-    const crush = THREE.MathUtils.smoothstep(-z, 1.53, 2.15);
-    crushed.setXYZ(i, x * (1 - 0.08 * crush), y + crush * (0.05 + Math.sin(12 * x) * 0.074),
-      z + crush * (0.22 + Math.cos(x * 8) * 0.07));
-  }
-  chassis.geometry.morphAttributes.position = [crushed];
-  chassis.updateMorphTargets();
+  body.mount(root, 'chassis');
   wheels(root, false);
 }
 
@@ -320,6 +348,9 @@ function cab(body, loader, paint) {
   body.panel('graphite', 1.51, 0.26, 1.445, 0, 1.299, center);
   body.profile('glass', 0, 1.345, [[front + 0.103, 1.4], [front - 0.018, roof],
     [rear - 0.028, roof], [rear + 0.008, 1.4]]);
+  body.panel('black', 0.61, 0.19, 0.59, 0, 1.514, center);
+  body.panel('graphite', 0.59, 0.705, 0.156, 0, 1.883, center + 0.265, 0.13);
+  body.panel('black', 0.339, 0.211, 0.137, 0, 2.286, center + 0.322);
   body.panel('black', 1.53, 0.089, 1.448, 0, roof - 0.035, center);
   body.panel(paint, 1.576, 0.084, 1.499, 0, roof + 0.034, center);
   for (let i = -2; i <= 2; i++) body.box(paint, 0.026, 0.019, 1.106, i * 0.17, roof + 0.078, center);
@@ -338,12 +369,14 @@ function cab(body, loader, paint) {
     body.box('black', 0.048, 0.053, 1.18, s * 0.672, 1.882, center);
     body.panel(paint, 0.08, 0.238, 0.777, s * 0.681, 1.491, center - 0.173);
     body.box('black', 0.051, 0.045, 0.151, s * 0.718, 1.53, center + 0.094);
-    body.rod('graphite', 0.026, [x, roof - 0.174, front], [s * 0.957, roof - 0.215, front - 0.084]);
-    body.panel('black', 0.178, 0.289, 0.081, s * 0.979, roof - 0.286, front - 0.084, 0, s * 0.29);
-    body.box('nickel', 0.136, 0.239, 0.024, s * 0.993, roof - 0.286, front - 0.043, 0, s * 0.29);
+    const mirror = body.section('mirror', s < 0 ? 'left' : 'right', 0.32);
+    mirror.rod('graphite', 0.026, [x, roof - 0.174, front], [s * 0.957, roof - 0.215, front - 0.084]);
+    mirror.panel('black', 0.178, 0.289, 0.081, s * 0.979, roof - 0.286, front - 0.084, 0, s * 0.29);
+    mirror.box('nickel', 0.136, 0.239, 0.024, s * 0.993, roof - 0.286, front - 0.043, 0, s * 0.29);
     for (const face of sides) {
-      body.panel('graphite', 0.26, 0.143, 0.157, s * 0.523, roof - 0.081, center + face * 0.711);
-      body.box('headlight', 0.199, 0.077, 0.018, s * 0.523, roof - 0.084, center + face * 0.793);
+      const light = body.section('light', face < 0 ? 'front' : 'rear', s < 0 ? 0.58 : 0.86);
+      light.panel('graphite', 0.26, 0.143, 0.157, s * 0.523, roof - 0.081, center + face * 0.711);
+      light.box('headlight', 0.199, 0.077, 0.018, s * 0.523, roof - 0.084, center + face * 0.793);
     }
   }
 }
@@ -371,13 +404,14 @@ function powerUnit(body, loader, paint) {
     body.box('black', 0.039, 0.114, 0.244, s * 0.703, top - 0.298, center - direction * 0.418);
   }
   const pipe = center - direction * 0.346;
-  body.rod('steel', 0.108, [-0.492, top, pipe], [-0.492, top + 0.441, pipe], 12);
+  const exhaust = body.section('exhaust', loader ? 'rear' : 'front', 0.75);
+  exhaust.rod('steel', 0.108, [-0.492, top, pipe], [-0.492, top + 0.441, pipe], 12);
   for (let i = 0; i < 3; i++) {
     const y = top + 0.105 + i * 0.131;
-    body.rod('black', 0.112, [-0.492, y, pipe], [-0.492, y + 0.029, pipe], 12);
+    exhaust.rod('black', 0.112, [-0.492, y, pipe], [-0.492, y + 0.029, pipe], 12);
   }
-  body.rod('black', 0.068, [-0.492, top + 0.418, pipe], [-0.492, 2.399, pipe], 12);
-  body.rod('black', 0.068, [-0.492, 2.363, pipe], [-0.492, 2.485, pipe + 0.141], 12);
+  exhaust.rod('black', 0.068, [-0.492, top + 0.418, pipe], [-0.492, 2.399, pipe], 12);
+  exhaust.rod('black', 0.068, [-0.492, 2.363, pipe], [-0.492, 2.485, pipe + 0.141], 12);
   body.rod('graphite', 0.061, [0.482, top, pipe], [0.482, top + 0.217, pipe]);
   body.rod('black', 0.121, [0.482, top + 0.175, pipe], [0.482, top + 0.269, pipe], 12);
 }
@@ -388,9 +422,10 @@ function counterweight(body, loader, paint) {
   body.box('black', 1.758, 0.221, 0.028, 0, 0.676, z + 0.234);
   body.panel(paint, 0.415, 0.214, 0.062, 0, 0.668, z + 0.219);
   for (const s of sides) {
-    body.panel('black', 0.311, 0.14, 0.08, s * 0.714, 0.89, z + 0.206);
-    body.box('tail', 0.171, 0.079, 0.035, s * 0.668, 0.894, z + 0.232);
-    body.box('amber', 0.059, 0.079, 0.035, s * 0.796, 0.894, z + 0.232);
+    const taillight = body.section('taillight', 'rear', s < 0 ? 0.38 : 0.7);
+    taillight.panel('black', 0.311, 0.14, 0.08, s * 0.714, 0.89, z + 0.206);
+    taillight.box('tail', 0.171, 0.079, 0.035, s * 0.668, 0.894, z + 0.232);
+    taillight.box('amber', 0.059, 0.079, 0.035, s * 0.796, 0.894, z + 0.232);
     for (let i = 0; i < 4; i++) {
       body.box('yellow', 0.083, 0.221, 0.016, s * (0.306 + i * 0.165), 0.676, z + 0.241, 0, 0, s * 0.531);
     }
@@ -505,16 +540,17 @@ function blade() {
     [-0.172, 0.302], [-0.244, 0.597], [-0.083, 0.597], [0.017, 0.215], [0, -0.132], [-0.198, -0.422]]);
   tool.profile('steel', 0, 2.8, [[-0.484, -0.483], [-0.352, -0.33], [-0.191, -0.386], [-0.326, -0.483]]);
   tool.box('nickel', 2.796, 0.038, 0.041, 0, -0.462, -0.454, -0.7);
-  tool.panel('graphite', 2.785, 0.108, 0.165, 0, 0.612, -0.178);
+  const guard = tool.section('guard', 'front', 0.79);
+  guard.panel('graphite', 2.785, 0.108, 0.165, 0, 0.612, -0.178);
   for (let i = -6; i <= 6; i++) {
     tool.rod('nickel', 0.027, [i * 0.212, -0.412, -0.442], [i * 0.212, -0.392, -0.406], 6);
   }
   for (const s of sides) {
     tool.profile('yellow', s * 1.342, 0.107, [[-0.426, -0.399], [-0.386, 0.592],
       [-0.126, 0.592], [-0.043, -0.202], [-0.161, -0.399]]);
-    tool.box('black', 0.652, 0.103, 0.028, s * 0.991, 0.611, -0.258);
+    guard.box('black', 0.652, 0.103, 0.028, s * 0.991, 0.611, -0.258);
     for (let i = 0; i < 5; i++) {
-      tool.box('yellow', 0.058, 0.113, 0.029, s * (0.736 + i * 0.125), 0.611, -0.262, 0, 0, s * 0.53);
+      guard.box('yellow', 0.058, 0.113, 0.029, s * (0.736 + i * 0.125), 0.611, -0.262, 0, 0, s * 0.53);
     }
     for (const x of [0.426, 0.777, 1.187]) {
       tool.profile('yellow', s * x, 0.096, [[-0.148, -0.308], [0.117, -0.132],
@@ -541,7 +577,8 @@ function bucket() {
     }
   }
   for (let i = -4; i <= 4; i++) {
-    tool.profile('nickel', i * 0.278, 0.134, [[-0.872, -0.33], [-0.676, -0.21],
+    const tooth = tool.section('tooth', 'front', 0.49 + Math.abs(i) * 0.12);
+    tooth.profile('nickel', i * 0.278, 0.134, [[-0.872, -0.33], [-0.676, -0.21],
       [-0.53, -0.209], [-0.559, -0.314]]);
   }
   return tool;
@@ -646,9 +683,14 @@ export function buildVehicle(kind) {
     spec: linkages[kind], boom: root.getObjectByName('boom'), tool: root.getObjectByName('tool'),
     sleeves: root.getObjectByName('sleeves'), pistons: root.getObjectByName('pistons'),
   };
+  rig.bodywork = new Bodywork(kind, rig.chassis, rig.tool);
   if (rig.spec) lift(rig, 0);
   rigs.set(root, rig);
   return root;
+}
+
+export function updateBodywork(root, levels, detach) {
+  rigs.get(root).bodywork.sync(levels, detach);
 }
 
 export function animateVehicle(root, state, dt = 0) {
@@ -674,8 +716,9 @@ export function animateVehicle(root, state, dt = 0) {
     wheel.rotation.x = (wheel.rotation.x - travel / wheel.position.y) % (2 * PI);
   }
   if (rig.spec) lift(rig, raise);
-  if (car) chassis.morphTargetInfluences[0] = damage;
-  for (const map of rig.maps) map.offset.y = damage * 0.595;
+  rig.bodywork.update(dt);
+  // Keep the folds readable on a battered runner. Only a wreck burns black.
+  for (const map of rig.maps) map.offset.y = damage === 1 ? 0.595 : damage * 0.29;
   rig.material.emissiveIntensity = 2.4 * (1 - damage * damage);
 
   // Approximate sprung-mass lag from speed changes and steering load. Keep
@@ -702,6 +745,7 @@ export function disposeVehicle(root) {
   const rig = rigs.get(root);
   if (!rig) return;
   rigs.delete(root);
+  rig.bodywork.restore();
   for (const map of rig.maps) map.dispose();
   rig.material.dispose();
   rig.tracks?.dispose();
@@ -711,7 +755,10 @@ export function disposeVehicle(root) {
     entry.model.traverse(node => {
       if (node.isMesh) geometries.add(node.geometry);
     });
-    for (const geometry of geometries) geometry.dispose();
+    for (const geometry of geometries) {
+      disposeSections(geometry);
+      geometry.dispose();
+    }
     templates.delete(rig.kind);
     if (!templates.size) atlas = null;
   }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { audio } from './audio.js';
 import { Breakaway } from './breakaway.js';
 import { CharacterRig } from './characters.js';
-import { buildVehicle, animateVehicle, disposeVehicle } from './fleet.js';
+import { buildVehicle, animateVehicle, updateBodywork, disposeVehicle } from './fleet.js';
 import { buildTank, disposeTank } from './tanks.js';
 import { clearSegment } from './survival.js';
 import { footprint } from './driving.js';
@@ -17,6 +17,7 @@ export class District {
   constructor(game) {
     this.game = game;
     this.vehicles = new Map();
+    this.detach = this.detach.bind(this);
     this.tanks = new Map();
     this.burning = new Map();
     this.broken = new Set();
@@ -39,7 +40,7 @@ export class District {
     audio.stopLoops();
     this.broken = new Set(broken);
     this.applyCover();
-    this.sync(district || { fleet: [], tanks: [], fires: [] });
+    this.sync(district || { fleet: [], tanks: [], fires: [] }, true);
   }
 
   applyCover() {
@@ -91,7 +92,28 @@ export class District {
     this.game.world.syncFurniture(this.game.props, this.extra);
   }
 
-  sync({ fleet, tanks, fires }) {
+  detach(mesh, part, severity) {
+    const { name, center, size, geometry } = part;
+    const pos = mesh.localToWorld(center.clone());
+    if (name === 'glass') {
+      const origin = mesh.getWorldPosition(new THREE.Vector3());
+      const span = geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld).getSize(new THREE.Vector3());
+      this.game.fx.fracture(pos, span, 'glass', origin);
+      audio.fracture(pos, 'glass');
+      return;
+    }
+    const loose = new THREE.Mesh(geometry, mesh.material);
+    loose.name = name;
+    loose.castShadow = loose.receiveShadow = true;
+    mesh.getWorldQuaternion(loose.quaternion);
+    // Scatter off-centre fittings to either side of the impact.
+    const push = vec(center.x * 2, 0, center.z).normalize().multiplyScalar(2 + severity * 3);
+    push.y = 2 + severity * 3;
+    push.applyQuaternion(loose.quaternion);
+    this.rubble.launch(loose, pos, size, push, true);
+  }
+
+  sync({ fleet, tanks, fires }, silent = false) {
     const { me, remotes, scene, fx } = this.game;
     this.extra = [];
     for (const [id, v] of this.vehicles) if (!fleet.some(item => item.id === id)) {
@@ -118,6 +140,9 @@ export class District {
         v.mesh.position.set(x, 0, z);
         v.mesh.rotation.y = yaw;
       }
+      // Reconstruct old damage silently on welcome, respawn and map reset.
+      const nearby = this.game.camera.position.distanceToSquared(v.mesh.position) < 1600;
+      updateBodywork(v.mesh, state.crush, !silent && v.health && nearby ? this.detach : null);
       Object.assign(v, state);
       if (driver === me.id) me.vehicle = id;
       else if (remotes.has(driver)) remotes.get(driver).vehicle = id;
