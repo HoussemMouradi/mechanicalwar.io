@@ -362,7 +362,7 @@ export class Effects {
   }
 
   impact(point, normal, kind = 'wall') {
-    if (kind === 'wall') {
+    if (kind === 'wall' || kind === 'metal') {
       const d = new THREE.Mesh(this.decalGeo, this.decalMat);
       d.position.copy(point).addScaledVector(normal, 0.004);
       d.lookAt(point.clone().add(normal));
@@ -371,7 +371,8 @@ export class Effects {
       this.scene.add(d);
       this.decals.push(d);
       if (this.decals.length > 140) this.scene.remove(this.decals.shift());
-      for (let i = 0; i < 5; i++) this.spark(point, normal);
+      // Panel sparks come from the host's material-specific strike event.
+      if (kind === 'metal') for (let i = 0; i < 5; i++) this.spark(point, normal);
       this.puff(point.clone().addScaledVector(normal, 0.05), 0xbdb6aa, 0.25, 0.5);
     } else {
       for (let i = 0; i < 3; i++) this.puff(point, 0x8a0e0e, 0.18 + Math.random() * 0.15, 0.35, new THREE.Vector3((Math.random() - 0.5) * 1.5, Math.random(), (Math.random() - 0.5) * 1.5));
@@ -436,9 +437,21 @@ export class Effects {
     }
   }
 
+  strike({ point, face, amount }, kind) {
+    const normal = new THREE.Vector3().setComponent(Math.abs(face) - 1, Math.sign(face));
+    const pos = new THREE.Vector3(...point).addScaledVector(normal, 0.04);
+    if (kind === 'metal') {
+      for (let i = 0; i < 3 + amount * 6; i++) this.spark(pos, normal);
+      return;
+    }
+    const span = 0.11 + amount * 0.27;
+    this.debris.fracture(pos, new THREE.Vector3(span, span, span), kind, pos.clone().addScaledVector(normal, -0.16));
+    this.puff(pos, 0xb8afa2, span * 2.6, 0.68, normal.multiplyScalar(0.75));
+  }
+
   fracture(pos, size, kind, origin) {
     this.debris.fracture(pos, size, kind, origin);
-    if (kind === 'glass' || size.length() < 0.9) return;
+    if (kind === 'glass' || kind === 'metal' || size.length() < 0.9) return;
     // Start a low dust front along the footprint. Reuse the blast particle
     // batch so a chain collapse does not add a draw call for every panel.
     if (this.dust.length === 8) this.dust.shift();

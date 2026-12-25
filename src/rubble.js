@@ -1,14 +1,12 @@
 import * as THREE from 'three';
-import { Body, Box, Plane, SAPBroadphase, Vec3, World } from 'cannon-es';
+import { Body, Box, ContactMaterial, Material, Plane, SAPBroadphase, Vec3, World } from 'cannon-es';
 import { furniturePieces, GRAVITY } from './props.js';
-import { beveledBoxGeo } from './geometry.js';
+import { buckleSteel, fractureConcrete, splitTimber } from './fracture.js';
 
 // Large local fragments collide and stack. The host owns cover and damage,
 // so optional detail on a slow client cannot change a shot or a score.
 const LIMIT = 36;
 const VEHICLE = 2;
-const block = beveledBoxGeo(1, 1, 1, 0.035);
-const fallback = new THREE.MeshStandardMaterial({ color: 0x999693, roughness: 0.91 });
 const random = () => Math.random() * 2 - 1;
 
 export class Rubble {
@@ -21,66 +19,89 @@ export class Rubble {
     this.world.broadphase = new SAPBroadphase(this.world);
     this.world.defaultContactMaterial.friction = 0.55;
     this.world.defaultContactMaterial.restitution = 0.16;
-    const floor = new Body({ shape: new Plane() });
+    this.ground = new Material('ground');
+    this.stone = new Material('concrete');
+    this.steel = new Material('steel');
+    this.timber = new Material('timber');
+    for (const [material, friction, restitution] of [[this.stone, 0.84, 0.07], [this.steel, 0.38, 0.24], [this.timber, 0.6, 0.19]]) {
+      for (const other of [this.ground, material]) {
+        this.world.addContactMaterial(new ContactMaterial(material, other, { friction, restitution }));
+      }
+    }
+    const floor = new Body({ shape: new Plane(), material: this.ground });
     floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(floor);
   }
 
-  break(box, prop, origin, impulse) {
-    if (box.container || box.kind === 'glass') return;
-    const center = new THREE.Vector3(box.x, box.y, box.z);
-    const push = impulse ? new THREE.Vector3(...impulse)
-      : center.clone().sub(origin).normalize().multiplyScalar(3.5);
-    if (prop) {
-      const rotation = new THREE.Quaternion().setFromEuler(prop.mesh.rotation);
-      for (const part of furniturePieces(prop.type, prop.variant)) {
-        const pos = part.center.clone().applyQuaternion(rotation).add(center);
-        const mesh = part.mesh.clone();
-        mesh.quaternion.copy(rotation);
-        this.launch(mesh, pos, part.size, push);
-      }
-      return;
-    }
-    // Preserve the panel's thickness, texture and position. Split in its
-    // largest two dimensions so the pieces carry the original silhouette.
-    const size = new THREE.Vector3(2 * box.hx, 2 * box.hy, 2 * box.hz);
-    const [a, b] = ['x', 'y', 'z'].sort((i, j) => size[j] - size[i]);
-    if (size[a] < 0.6 || size[b] < 0.18 || size[a] > 10) return;
-    const cols = Math.min(3, Math.ceil(size[a] / 1.15)), rows = size[b] > 1 ? 2 : 1;
-    size[a] /= cols;
-    size[b] /= rows;
-    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
-      const pos = center.clone();
-      pos[a] += (i + 0.5 - cols / 2) * size[a];
-      pos[b] += (j + 0.5 - rows / 2) * size[b];
-      const mesh = new THREE.Mesh(block, box.finish || fallback);
-      mesh.receiveShadow = true;
-      mesh.scale.copy(size).multiplyScalar(0.97);
-      this.launch(mesh, pos, size, push);
+  structure(box, origin, impulse, impact, marks) {
+    const concrete = box.kind === 'concrete';
+    const wood = box.kind === 'wood';
+    const pieces = concrete ? fractureConcrete(box, impact, marks)
+      : wood ? splitTimber(box, impact) : [buckleSteel(box, impact, marks)];
+    const material = concrete ? this.stone : wood ? this.timber : this.steel;
+    const point = new THREE.Vector3(...impact.point);
+    const force = impact.force;
+    const direction = impulse ? new THREE.Vector3(...impulse).normalize()
+      : point.clone().sub(origin).normalize();
+    if (!direction.lengthSq()) direction.setComponent(Math.abs(impact.face) - 1, -Math.sign(impact.face));
+    for (const { mesh, pos, mass, shape, fold } of pieces) {
+      // Blast pressure and a blade transfer most momentum near the strike.
+      // Unsupported members fall, without an extra upward kick.
+      const radial = pos.clone().sub(point);
+      const transfer = 1 / (1 + radial.length() * 0.73);
+      const speed = force ? Math.min(12, (impulse ? Math.hypot(...impulse) : 3 + 3 * force) * transfer) : 0;
+      const push = direction.clone().multiplyScalar(speed);
+      if (concrete) push.addScaledVector(radial.normalize(), 0.62 * speed);
+      push.y += speed * (concrete ? 0.49 : 0.24);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.launch(mesh, pos, null, push, { mass, shape, material, speed, fold });
     }
   }
 
-  launch(mesh, pos, size, push, fromVehicle = false) {
+  break(box, prop, origin, impulse, impact, marks) {
+    if (impact) return this.structure(box, origin, impulse, impact, marks);
+    if (!prop) return;
+    const center = new THREE.Vector3(box.x, box.y, box.z);
+    const push = impulse ? new THREE.Vector3(...impulse)
+      : center.clone().sub(origin).normalize().multiplyScalar(3.5);
+    const rotation = new THREE.Quaternion().setFromEuler(prop.mesh.rotation);
+    for (const part of furniturePieces(prop.type, prop.variant)) {
+      const pos = part.center.clone().applyQuaternion(rotation).add(center);
+      const mesh = part.mesh.clone();
+      mesh.quaternion.copy(rotation);
+      this.launch(mesh, pos, part.size, push);
+    }
+  }
+
+  launch(mesh, pos, size, push, { fromVehicle = false, shape, mass, material, speed, fold } = {}) {
     if (this.pieces.length >= LIMIT) this.remove(this.pieces.shift());
-    const half = size.clone().multiplyScalar(0.46).clampScalar(0.025, 5);
-    const mass = THREE.MathUtils.clamp(size.x * size.y * size.z * 130, 0.6, 140);
+    const fragment = !!shape;
+    if (!shape) {
+      const half = size.clone().multiplyScalar(0.46).clampScalar(0.025, 5);
+      shape = new Box(new Vec3(half.x, half.y, half.z));
+      mass = THREE.MathUtils.clamp(size.x * size.y * size.z * 130, 0.6, 140);
+    }
     const body = new Body({
       // Bodywork starts inside a moving vehicle's coarse obstacle box.
       // Let it clear the hull without disabling floor, wall or debris contacts.
       collisionFilterMask: fromVehicle ? ~VEHICLE : -1,
-      mass, shape: new Box(new Vec3(half.x, half.y, half.z)),
+      mass, shape, material,
       angularDamping: 0.26, linearDamping: 0.17, sleepSpeedLimit: 0.32, sleepTimeLimit: 0.4,
     });
     body.position.copy(pos);
     body.quaternion.copy(mesh.quaternion);
-    const kick = Math.min(1.4, 3 / Math.sqrt(mass));
-    body.velocity.set(push.x + random(), push.y + Math.random() * 2, push.z + random());
+    const kick = fragment ? Math.min(1.35, 7 / Math.sqrt(mass)) : Math.min(1.4, 3 / Math.sqrt(mass));
+    const spin = fragment ? kick * Math.min(1, speed / 4) : kick;
+    body.velocity.copy(push);
     body.velocity.scale(kick, body.velocity);
-    body.angularVelocity.set(random() * 6 * kick, random() * 5 * kick, random() * 6 * kick);
+    body.velocity.x += random() * spin;
+    body.velocity.y += Math.random() * 2 * spin;
+    body.velocity.z += random() * spin;
+    body.angularVelocity.set(random() * 6 * spin, random() * 5 * spin, random() * 6 * spin);
     this.world.addBody(body);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    this.pieces.push({ body, mesh, life: 9 + Math.random() * 3, scale: mesh.scale.clone(), clearance: fromVehicle ? 0.35 : 0 });
+    this.pieces.push({ body, mesh, fragment, fold, life: 9 + Math.random() * 3, scale: mesh.scale.clone(), clearance: fromVehicle ? 0.35 : 0 });
     this.refresh = 0;
   }
 
@@ -100,7 +121,7 @@ export class Rubble {
       if (previous && previous.position.almostEquals(box) &&
           previous.shapes[0].halfExtents.almostEquals({ x: box.hx, y: box.hy, z: box.hz })) continue;
       if (previous) this.world.removeBody(previous);
-      const body = new Body({ shape: new Box(new Vec3(box.hx, box.hy, box.hz)) });
+      const body = new Body({ shape: new Box(new Vec3(box.hx, box.hy, box.hz)), material: this.ground });
       if (box.vehicleId != null) body.collisionFilterGroup = VEHICLE;
       body.position.copy(box);
       this.world.addBody(body);
@@ -123,6 +144,18 @@ export class Rubble {
     this.world.step(1 / 60, Math.min(dt, 0.1), 6);
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i], { mesh, body, scale } = piece;
+      if (piece.fold) {
+        const { to, remaining } = piece.fold;
+        const next = Math.max(0, remaining - dt);
+        const blend = 1 - (next / remaining) ** 2;
+        const p = mesh.geometry.attributes.position;
+        for (let j = 0; j < p.array.length; j++) p.array[j] += (to[j] - p.array[j]) * blend;
+        p.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+        mesh.geometry.computeBoundingSphere();
+        if (next) piece.fold.remaining = next;
+        else piece.fold = null;
+      }
       if (piece.clearance > 0) {
         piece.clearance -= Math.min(0.1, dt);
         if (piece.clearance <= 0) body.collisionFilterMask = -1;
@@ -140,7 +173,8 @@ export class Rubble {
     if (!this.pieces.length) this.clear();
   }
 
-  remove({ body, mesh }) {
+  remove({ body, mesh, fragment }) {
+    if (fragment) mesh.geometry.dispose();
     this.world.removeBody(body);
     mesh.removeFromParent();
   }

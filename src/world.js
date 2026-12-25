@@ -11,7 +11,7 @@ import { PROPS } from './config.js';
 export const WALL_H = 3.4;
 const DOOR_H = 2.3;
 export const BOUNDS = { minX: -76, maxX: 76, minZ: -56, maxZ: 56 };
-const DURABILITY = { glass: 24, wood: 70, metal: 110, concrete: 150 };
+const DURABILITY = { glass: 24, wood: 70, prop: 110, metal: 110, concrete: 150 };
 
 // Layout (top view, +x east, +z south):
 //   west  x<-28 : AUTO spawn (automotive garage)      east x>28 : DJB spawn
@@ -73,7 +73,7 @@ export function buildWorld(scene, quality) {
     const c = { x, y, z, hx, hy, hz, ...opts };
     if (c.kind === 'glass') c.glass = true;
     if (!opts.indestructible && opts.partId == null) {
-      const kind = opts.kind || (c.glass ? 'glass' : 'metal');
+      const kind = opts.kind || (c.glass ? 'glass' : 'prop');
       c.partId = parts.length;
       parts.push({ id: c.partId, x, y, z, hx, hy, hz, kind, hp: opts.hp ?? DURABILITY[kind] });
       if (opts.supports) parts[c.partId].supports = opts.supports;
@@ -118,11 +118,13 @@ export function buildWorld(scene, quality) {
       if (mat === M.glass || opts.glass) kind = 'glass';
       else if ([M.drywall, M.concrete, stone, M.accentWall].includes(mat)) kind = 'concrete';
       else if ([M.wood, M.darkWood, cardboard, M.fabric, M.leather].includes(mat)) kind = 'wood';
+      else if ([M.whitePlastic, M.blackPlastic, M.greyPlastic].includes(mat)) kind = 'prop';
       partId = collider(x, y0 + h / 2, z, w / 2, h / 2, d / 2, { kind, ...opts });
     }
     if (partId != null && opts.partId == null) {
       parts[partId].finish = mat;
       if (opts.container) parts[partId].container = true;
+      if ([cardboard, M.leather, M.fabric].includes(mat)) parts[partId].soft = true;
     }
     batch.add(geo, mat, trs(x, y0 + h / 2, z, 0, opts.ry || 0, 0), { cast: opts.cast !== false, partId });
     if (y0 === 0 && h > 0.3 && Math.max(w, d) < 13) groundShadow(x, z, w, d, opts.ry || 0, partId);
@@ -923,11 +925,11 @@ export function buildWorld(scene, quality) {
   // Resting furniture is solid. Nothing invisible stays behind when lifted.
   const fixed = colliders.slice(), footprints = radar.slice();
   let activeCount = colliders.length, broken = new Set();
-  function setBroken(ids, dents = new Map()) {
+  function setBroken(ids, dents = new Map(), sheets = []) {
     const next = new Set();
     for (const id of ids) if (Number.isInteger(id) && parts[id]) next.add(id);
     // A dent replaces the batched shell, but its remaining volume is still cover.
-    const hidden = new Set([...next, ...dents.keys()]);
+    const hidden = new Set([...next, ...dents.keys(), ...sheets]);
     const changed = [];
     for (const id of hidden) if (!broken.has(id)) changed.push(id);
     for (const id of broken) if (!hidden.has(id)) changed.push(id);
@@ -940,7 +942,7 @@ export function buildWorld(scene, quality) {
       const shift = box[half] * amount * DENT_TRAVEL;
       return { ...box, [axis]: box[axis] - sign * shift, [half]: box[half] - shift };
     }
-    for (const { light, intensity, partId } of fixtures) light.intensity = broken.has(partId) ? 0 : intensity;
+    for (const { light, intensity, partId } of fixtures) light.intensity = next.has(partId) ? 0 : intensity;
     const dynamic = colliders.slice(activeCount);
     colliders.length = radar.length = 0;
     for (const c of fixed) if (!next.has(c.partId)) colliders.push(remaining(c));

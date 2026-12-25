@@ -18,6 +18,20 @@ Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and th
 - **Clear a path.** A slow nudge can tip a chair or slide a desk. A hard hit separates the seat, back and base or tears the worktop off its legs. Loose equipment flies in the direction of the strike.
 - **Run down opponents.** Aim the nose or rear of a moving vehicle at an opponent. Direct impacts deal more damage than glancing blows. Survivors get knocked back. A lethal hit earns the driver a kill and a team point, including the winning point. Teammates are protected.
 
+### How cover breaks
+
+| Concrete barrier | Steel siding |
+| --- | --- |
+| ![Concrete fractures into rough chunks that retain the painted stripes](docs/concrete-fracture.jpg) | ![A warehouse sheet folds along the struck area and falls](docs/steel-buckle.jpg) |
+
+*Staged impacts in the yard with the HUD hidden.*
+
+- **Concrete** chips and cracks where you hit it. Harder blows break it into more pieces near the strike. Heavy chunks tumble a shorter distance, and broken edges stay on the adjoining wall.
+- **Steel** dents before it gives way. A failed panel folds and slides as a connected sheet. Striking a freight container high or low changes where it creases.
+- **Wooden crates** split along the grain into lighter boards with staggered ends.
+
+Cracks and dents are shared with players joining the match. Concrete and siding still block movement and shots until they break. Fragments are local effects and cannot deal damage.
+
 ### Vehicle damage
 
 ![The hatchback's hood buckles as its windshield, lights and grille break away](docs/vehicle-crash.jpg)
@@ -242,6 +256,7 @@ The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/c
 - `src/driving.js` resolves vehicle collisions and calculates impact speed along the contact normal. The host awards damage and points.
 - `src/demolition.js` tracks damage, support, dents and repairs. `src/crumple.js` folds the textured shells. Players and shots use the same reduced cover boxes.
 - `src/crash.js` deforms the models in `src/fleet.js` from four impact levels per vehicle. The driving and shooting collision boxes stay fixed. Loose parts and glass are local effects.
+- `src/fracture.js` clips impact-centred Voronoi cells for concrete, splits timber and bends steel. Cannon-es uses an irregular prism per chunk and a convex hull per folded sheet.
 - `src/rubble.js` runs up to 36 nearby rigid fragments at a fixed 60 Hz with cannon-es. The fragments interact with the floor, nearby cover and one another. They are cosmetic and expire after 9–12 seconds.
 
 - `src/main.js` wires the menu, loading, pause and settings overlays.

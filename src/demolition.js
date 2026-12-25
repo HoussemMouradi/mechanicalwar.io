@@ -39,6 +39,23 @@ function supports(lower, upper) {
     lower.y - lower.hy < 0.01 && Math.max(x, z) > 0.05;
 }
 
+// Snap a ray endpoint, blast centre or vehicle contact to the surface.
+// The signed axis (±1, ±2, ±3) also distinguishes the two sides of a wall.
+function strike(part, point, amount) {
+  let gap = -Infinity, face;
+  const position = ['x', 'y', 'z'].map((axis, i) => {
+    const h = part['h' + axis], d = point[i] - part[axis];
+    if (Math.abs(d) - h > gap) {
+      gap = Math.abs(d) - h;
+      face = (d < 0 ? -1 : 1) * (i + 1);
+    }
+    return part[axis] + Math.max(-h, Math.min(h, d));
+  });
+  const i = Math.abs(face) - 1;
+  position[i] -= Math.sign(face) * Math.min(0, gap);
+  return { point: position.map(x => Math.round(x * 1000) / 1000), face, amount };
+}
+
 export class Demolition {
   constructor(host) {
     this.host = host;
@@ -53,6 +70,8 @@ export class Demolition {
     this.broken = new Map();
     this.dents = new Map();
     this.dirtyDents = new Set();
+    this.scars = new Map();
+    this.dirtyScars = new Set();
     this.repairs = new Map();
     this.replacements = new Map();
     this.original = new Map([...host.props].map(([id, prop]) => [id, { ...prop }]));
@@ -72,11 +91,30 @@ export class Demolition {
     const axis = Math.abs(dx) > Math.abs(dz) ? 'x' : 'z';
     const offset = axis === 'x' ? (point[2] - z) / hz : (point[0] - x) / hx;
     const previous = this.dents.get(id);
-    const face = previous || { axis, sign: Math.sign(axis === 'x' ? dx : dz) || 1, offset: Math.max(-1, Math.min(1, offset)) };
+    const height = (point[1] - part.y + part.hy) / (2 * part.hy);
+    const face = previous || { axis, sign: Math.sign(axis === 'x' ? dx : dz) || 1,
+      offset: Math.max(-1, Math.min(1, offset)), height: Math.max(0.1, Math.min(0.9, height)) };
     this.dents.set(id, { ...face, amount: Math.min(1, amount) });
     this.dirtyDents.add(id);
     if (amount < 1) this.repairs.set(id, this.elapsed + REBUILD);
     else this.repairs.delete(id);
+  }
+
+  // Merge nearby strikes and bound the snapshot to three sites per panel.
+  mark(part, impact) {
+    const hits = this.scars.get(part.id) || [];
+    const close = h => h.face === impact.face &&
+      Math.hypot(...h.point.map((v, i) => v - impact.point[i])) < 0.32;
+    const previous = hits.find(close);
+    const mark = previous ? { ...previous, amount: impact.amount } : impact;
+    this.scars.set(part.id, [...hits.filter(h => h !== previous).slice(-2), mark]);
+    this.dirtyScars.add(part.id);
+    this.repairs.set(part.id, this.elapsed + REBUILD);
+  }
+
+  clearMarks(id) {
+    if (this.scars.delete(id)) this.dirtyScars.add(id);
+    this.repairs.delete(id);
   }
 
   hit(box, damage, attacker, origin, impulse, point = origin) {
@@ -89,9 +127,12 @@ export class Demolition {
     if (!part && (!prop || prop.state === 'held')) return false;
     const key = partId ?? propId;
     const total = (this.damage.get(key) || 0) + damage;
+    const structural = part && !part.container && (part.kind === 'concrete' || part.kind === 'metal');
+    const impact = structural && strike(part, point, Math.min(1, total / part.hp));
     if (part?.container) this.dent(part, total / part.hp, origin, point);
     if (total < (part ? part.hp : prop.type === 'desk' ? 75 : prop.type === 'chair' ? 38 : 15)) {
       this.damage.set(key, total);
+      if (impact && impact.amount >= 0.08) this.mark(part, impact);
       return false;
     }
     this.damage.delete(key);
@@ -101,7 +142,14 @@ export class Demolition {
       this.replacements.set(propId, this.elapsed + REBUILD);
       this.host.releaseStack(prop, attacker?.id, impulse);
     }
-    this.changes.push([key, origin, null, impulse]);
+    const change = [key, origin, null, impulse];
+    if (impact || (part?.kind === 'wood' && !part.soft)) {
+      this.clearMarks(partId);
+      // Losing a support releases a panel under gravity without a second blast.
+      const contact = impact || strike(part, point, 1);
+      change.push({ ...contact, force: this.unsupported(partId) ? 0 : Math.min(2, damage / part.hp) });
+    }
+    this.changes.push(change);
     if (part) for (const id of this.above[partId]) {
       if (this.unsupported(id)) this.hit({ partId: id }, this.parts[id].hp, attacker, origin, [0, -1, 0]);
     }
@@ -170,10 +218,9 @@ export class Demolition {
     this.elapsed += dt;
     for (const [id, deadline] of this.repairs) {
       if (deadline > this.elapsed || this.occupied(this.parts[id])) continue;
-      this.repairs.delete(id);
+      this.clearMarks(id);
       this.damage.delete(id);
-      this.dents.delete(id);
-      this.dirtyDents.add(id);
+      if (this.dents.delete(id)) this.dirtyDents.add(id);
     }
     for (const [id, deadline] of this.broken) {
       if (deadline > this.elapsed || this.unsupported(id) || this.occupied(this.parts[id])) continue;
@@ -188,9 +235,11 @@ export class Demolition {
       this.host.props.set(id, { ...p });
       this.changes.push([id, null, [p.x, p.y, p.z, p.ry]]);
     }
-    if (this.changes.length || this.dirtyDents.size) {
+    if (this.changes.length || this.dirtyDents.size || this.dirtyScars.size) {
       const dents = [...this.dirtyDents].map(id => [id, this.dents.get(id) || null]);
-      this.host.emit({ type: 'demolition', changes: this.changes, dents });
+      const scars = [...this.dirtyScars].map(id => [id, this.scars.get(id) || null]);
+      this.host.emit({ type: 'demolition', changes: this.changes, dents, scars });
+      this.dirtyScars.clear();
       this.dirtyDents.clear();
       this.changes = [];
     }

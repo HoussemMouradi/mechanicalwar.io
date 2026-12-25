@@ -19,13 +19,13 @@ const extents = ['hx', 'hy', 'hz'];
 const random = () => Math.random() * 2 - 1;
 
 function brokenBox(metal) {
-  const geometry = new THREE.BoxGeometry(1, 1, 1, metal ? 2 : 1, 1, 1);
+  const geometry = new THREE.BoxGeometry(1, 1, 1, metal ? 3 : 1, 1, 1);
   const p = geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     if (metal) {
       // Fold along the centre crease, with a sheared leading edge.
-      p.setXYZ(i, x + 0.16 * z, y + (Math.abs(x) - 0.25) * 1.5, z);
+      p.setXYZ(i, x + 0.33 * z, y + (Math.abs(x + z * 0.23) - 0.25) * 3.5, z * (0.74 - 0.78 * x));
     } else {
       p.setXYZ(i, x + 0.22 * z + 0.08 * y, y, z * (0.7 - 0.56 * x));
     }
@@ -130,7 +130,7 @@ function simulate(piece, dt, colliders) {
 export class Debris {
   constructor(scene) {
     this.batches = {
-      stone: makeBatch(scene, 64, new THREE.DodecahedronGeometry(0.55), { roughness: 0.96, flatShading: true }),
+      stone: makeBatch(scene, 64, new THREE.IcosahedronGeometry(0.56), { roughness: 0.96, flatShading: true }),
       sliver: makeBatch(scene, 48, brokenBox(false), { roughness: 0.81 }),
       plate: makeBatch(scene, 48, brokenBox(true), { metalness: 0.66, roughness: 0.31, flatShading: true }),
       glass: makeBatch(scene, 48, new THREE.CylinderGeometry(0.6, 0.55, 1, 3), {
@@ -145,7 +145,7 @@ export class Debris {
     const batch = this.batches[type.batch];
     const span = size.length();
     const count = Math.min(24, Math.ceil(5 + span * (kind === 'glass' ? 6 : 4)));
-    const length = THREE.MathUtils.clamp(span * 0.16, 0.04, kind === 'concrete' ? 0.52 : 0.34);
+    const length = THREE.MathUtils.clamp(span * 0.16, 0.04, kind === 'concrete' ? 0.21 : kind === 'metal' ? 0.19 : 0.34);
     for (let i = 0; i < count; i++) {
       const p = batch.pieces[batch.next];
       batch.next = (batch.next + 1) % batch.pieces.length;
