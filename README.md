@@ -18,6 +18,16 @@ Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and th
 - **Clear a path.** A slow nudge can tip a chair or slide a desk. A hard hit separates the seat, back and base or tears the worktop off its legs. Loose equipment flies in the direction of the strike.
 - **Run down opponents.** Aim the nose or rear of a moving vehicle at an opponent. Direct impacts deal more damage than glancing blows. Survivors get knocked back. A lethal hit earns the driver a kill and a team point, including the winning point. Teammates are protected.
 
+### Vehicle damage
+
+![The hatchback's hood buckles as its windshield, lights and grille break away](docs/vehicle-crash.jpg)
+
+*Staged impact in the yard with the HUD hidden.*
+
+Glance off a wall and you may get away with a dent. Hit it head-on and the hood folds, the windshield shatters and the grille, lights and bumper can fly off. Side hits can knock off mirrors. A hard enough crash can bend a bulldozer blade or snap teeth off a loader bucket.
+
+The host tracks each side separately. Repeated hits deepen a dent, and the lighter vehicle takes more of the hit in a collision. Everyone sees the same damage, including players who join later. Wrecks keep their damage until a replacement arrives.
+
 ## Overdrive
 
 ![Skylit atrium, showroom and 206 Plus in the first-person view](docs/overdrive.jpg)
@@ -231,6 +241,7 @@ The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/c
 
 - `src/driving.js` resolves vehicle collisions and calculates impact speed along the contact normal. The host awards damage and points.
 - `src/demolition.js` tracks damage, support, dents and repairs. `src/crumple.js` folds the textured shells. Players and shots use the same reduced cover boxes.
+- `src/crash.js` deforms the models in `src/fleet.js` from four impact levels per vehicle. The driving and shooting collision boxes stay fixed. Loose parts and glass are local effects.
 - `src/rubble.js` runs up to 36 nearby rigid fragments at a fixed 60 Hz with cannon-es. The fragments interact with the floor, nearby cover and one another. They are cosmetic and expire after 9–12 seconds.
 
 - `src/main.js` wires the menu, loading, pause and settings overlays.

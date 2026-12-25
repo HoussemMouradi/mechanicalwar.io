@@ -4,6 +4,8 @@ const TYPES = {
   dozer:  { hx: 1.4,  hz: 2.6,  height: 2.85, mass: 10,  hp: 620, top: 9,  accel: 6,  turn: 1.1 },
   loader: { hx: 1.3,  hz: 2.8,  height: 2.9,  mass: 6,   hp: 480, top: 14, accel: 8,  turn: 1.35 },
 };
+// Fraction of impact speed that loads the body when cover gives way.
+const HARDNESS = { concrete: 0.8, metal: 0.65, wood: 0.35 };
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const axis = n => Number.isFinite(n) ? clamp(n, -1, 1) : 0;
 const round = n => Math.round(n * 1000) / 1000 || 0;
@@ -32,7 +34,7 @@ function create(spot) {
   const v = {
     id, kind, x, z, spot, ...TYPES[kind], health: 1, driver: null, owner: null,
     speed: 0, vx: 0, vz: 0, spin: 0, steer: 0, tool: 0, controls: null,
-    crashAt: 0, replaceAt: 0, hits: new Set(),
+    crush: {}, crashAt: 0, replaceAt: 0, hits: new Set(),
   };
   orient(v, yaw);
   return v;
@@ -109,6 +111,7 @@ export class Driving {
     return Array.from(this.vehicles.values(), v => ({
       id: v.id, kind: v.kind, x: round(v.x), z: round(v.z), yaw: round(v.yaw),
       speed: round(v.speed), driver: v.driver, steer: round(v.steer), tool: round(v.tool),
+      crush: { ...v.crush },
       health: v.health ? Math.max(0.001, round(v.health)) : 0,
     }));
   }
@@ -221,6 +224,21 @@ export class Driving {
     return true;
   }
 
+  // The separation normal points away from the obstacle. Project its
+  // opposite onto the chassis axes, independently for each participant.
+  dent(v, nx, nz, speed) {
+    if (!v.health || speed <= 3) return;
+    const side = -nx * v.cos + nz * v.sin;
+    const nose = nx * v.sin + nz * v.cos;
+    const zone = Math.abs(nose) >= Math.abs(side)
+      ? (nose > 0 ? 'front' : 'rear') : (side > 0 ? 'right' : 'left');
+    // Tune the crush range to each vehicle's attainable closing speeds.
+    // Repeated hits add less deformation once a panel is already folded.
+    const force = clamp((speed - 3) / (0.9 * v.top - 3), 0, 1);
+    const previous = v.crush[zone] || 0;
+    v.crush[zone] = round(Math.max(force, previous + (1 - previous) * force * 0.5));
+  }
+
   crash(v, x, z, speed) {
     if (speed < 4 || v.crashAt > this.time) return;
     v.crashAt = this.time + 0.18;
@@ -244,6 +262,8 @@ export class Driving {
         this.cleared.add(c);
         if (!v.health) return;
         const resistance = c.container ? 0.95 : c.kind === 'glass' ? 0.04 : c.partId != null ? 0.32 : 0.1;
+        const hardness = c.container ? 0.95 : HARDNESS[c.kind] ?? 0;
+        this.dent(v, nx, nz, speed * hardness);
         const cost = resistance / v.mass;
         v.vx += nx * speed * cost;
         v.vz += nz * speed * cost;
@@ -256,6 +276,7 @@ export class Driving {
     v.z += nz * depth;
     // Tank explosions can synchronously wreck the vehicle inside crush().
     if (wasAlive && !v.health) return;
+    this.dent(v, nx, nz, speed);
     v.vx += nx * speed * (speed > 3 ? 1.22 : 1);
     v.vz += nz * speed * (speed > 3 ? 1.22 : 1);
     this.crash(v, x, z, speed);
@@ -301,6 +322,10 @@ export class Driving {
     a.vx += n.x * impulse * share; a.vz += n.z * impulse * share;
     b.vx -= n.x * impulse * (1 - share); b.vz -= n.z * impulse * (1 - share);
     a.spin += spin * share; b.spin += spin * (1 - share);
+    // Use each body's change in normal speed before restitution. A light
+    // car folds more than the much heavier machine it slams into.
+    this.dent(a, n.x, n.z, closing * share);
+    this.dent(b, -n.x, -n.z, closing * (1 - share));
     if (closing > 4) {
       this.crash(a, (a.x + b.x) / 2, (a.z + b.z) / 2, closing);
       const damage = (closing * closing - 16) * 0.48;

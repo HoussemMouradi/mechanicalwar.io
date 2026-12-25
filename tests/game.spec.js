@@ -476,7 +476,90 @@ test('failed joins require an explicit retry or solo practice', async ({ page })
   await expect(page.locator('#networkIssue')).toBeHidden();
 });
 
-test('late join sees the same breach, missing chair, driver, fire and timed repairs', async ({ context }) => {
+test('crashes fold one vehicle, break glass once and throw the actual parts', async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const result = await page.evaluate(() => {
+    const g = window.mw.game, d = g.district, h = g.host;
+    const chassis = id => d.vehicles.get(id).mesh.getObjectByName('chassis').geometry;
+    const car = h.driving.vehicles.get('garage');
+    const original = chassis(car.id);
+    const positions = geometry => geometry.attributes.position;
+    const panes = () => g.fx.debris.batches.glass.pieces.filter(p => p.life > 0).length;
+    const parts = () => d.rubble.pieces.map(p => p.mesh.name).sort();
+    const hit = speed => {
+      car.vz = speed;
+      h.driving.wall(car, 0, -1, 0.01);
+      d.sync(h.district());
+    };
+    g.camera.position.set(car.x, 2, car.z + 4);
+    hit(7);
+    const mild = { parts: parts(), glass: panes(), changed: chassis(car.id) !== original };
+    hit(13);
+    const medium = { parts: parts(), glass: panes() };
+    hit(20);
+    d.sync(h.district());
+    const crushed = chassis(car.id);
+    const heavy = { parts: parts(), glass: panes(), intactNeighbour: chassis('car-1') === original };
+    const starts = d.rubble.pieces.map(piece => piece.mesh.position.clone());
+    d.update(1 / 60);
+    const halfway = positions(crushed).array.slice();
+    for (let i = 1; i < 12; i++) d.update(1 / 60);
+    const airborne = d.rubble.pieces.some(({ mesh }, i) => mesh.position.y > starts[i].y + 0.2);
+    let rise = 0, tailChange = 0;
+    const p = positions(original), q = positions(crushed);
+    const bending = halfway.some((v, i) => v > p.array[i] && v < q.array[i]);
+    for (let i = 0; i < p.count; i++) {
+      if (p.getZ(i) < -1 && p.getY(i) > 0.75) rise = Math.max(rise, q.getY(i) - p.getY(i));
+      if (p.getZ(i) > 0) tailChange = Math.max(tailChange, Math.abs(q.getZ(i) - p.getZ(i)));
+    }
+
+    // A fresh receiver reconstructs the same model without replaying impacts.
+    const snapshot = h.mapState();
+    d.reset();
+    d.reset(snapshot);
+    const restored = chassis(car.id);
+    const replay = { parts: parts(), glass: panes(), count: restored.drawRange.count === crushed.drawRange.count,
+      shape: positions(restored).array.every((v, i) => v === q.array[i]) };
+    car.crush = {};
+    d.sync(h.district());
+    const fresh = chassis(car.id) === chassis('car-1');
+
+    const equipment = {};
+    for (const id of ['dozer-1', 'loader-1']) {
+      const v = d.vehicles.get(id), tool = v.mesh.getObjectByName('tool');
+      g.camera.position.set(v.x, 2, v.z + 4);
+      const before = tool.geometry;
+      const state = h.district();
+      state.fleet.find(s => s.id === id).crush = { front: 1, left: 1 };
+      d.sync(state);
+      equipment[id] = { folded: tool.geometry !== before && tool.geometry.drawRange.count < before.index.count,
+        parts: parts(), glass: panes() };
+      d.reset(h.mapState());
+    }
+    return { mild, medium, heavy, bending, rise, tailChange, airborne, replay, fresh, equipment };
+  });
+  expect(result.mild).toEqual({ parts: [], glass: 0, changed: true });
+  expect(result.medium.parts).toEqual(['grille', 'lamp']);
+  expect(result.medium.glass).toBeGreaterThan(0);
+  expect(result.heavy).toEqual({ parts: ['bumper', 'grille', 'lamp', 'lamp'], glass: result.medium.glass, intactNeighbour: true });
+  expect(result.bending).toBe(true);
+  expect(result.rise).toBeGreaterThan(0.25);
+  expect(result.tailChange).toBe(0);
+  expect(result.airborne).toBe(true);
+  expect(result.replay).toEqual({ parts: [], glass: 0, count: true, shape: true });
+  expect(result.fresh).toBe(true);
+  for (const [id, machine] of Object.entries(result.equipment)) {
+    expect(machine.folded).toBe(true);
+    expect(machine.parts).toContain(id === 'loader-1' ? 'tooth' : 'guard');
+    expect(machine.parts).toContain('mirror');
+    expect(machine.glass).toBeGreaterThan(result.medium.glass);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('late join sees the same breach, missing chair, driver, crushed blade, fire and timed repairs', async ({ context }) => {
   test.setTimeout(120000);
   const host = await context.newPage(), guest = await context.newPage();
   const errors = [collectErrors(host), collectErrors(guest)];
@@ -491,6 +574,8 @@ test('late join sees the same breach, missing chair, driver, fire and timed repa
     g.me.pos.set(v.x, 0, v.z + 2);
     h.tick(0);
     g.request({ type: 'enter', id: v.id });
+    v.vx = 8.5;
+    h.driving.wall(v, -1, 0, 0.01);
     h.demolition.hit(wall, 1000, p, [wall.x, 1, wall.z]);
     h.demolition.hit({ propId: chair.id }, 1000, p, [chair.x, 1, chair.z]);
     h.fuel.ignite(47, 0, 10, 3, 90, p);
@@ -500,11 +585,14 @@ test('late join sees the same breach, missing chair, driver, fire and timed repa
   await enterOffice(guest, { team: 2, name: 'Guest' });
   const state = page => page.evaluate(({ part, chair, vehicle }) => {
     const g = window.mw.game, boxes = g.world.colliders;
+    const ride = g.district.vehicles.get(vehicle);
+    const blade = ride.mesh.getObjectByName('tool').geometry;
     return [g.district.broken.has(part), boxes.some(b => b.partId === part), g.props.get(chair).mesh.visible,
-      boxes.some(b => b.propId === chair), g.district.vehicles.get(vehicle).driver, g.district.burning.size > 0];
+      boxes.some(b => b.propId === chair), ride.driver, g.district.burning.size > 0,
+      ride.crush.front, blade.drawRange.count < blade.index.count];
   }, ids);
   for (const page of [host, guest]) {
-    await expect.poll(() => state(page)).toEqual([true, false, false, false, ids.driver, true]);
+    await expect.poll(() => state(page)).toEqual([true, false, false, false, ids.driver, true, 1, true]);
   }
   await host.evaluate(() => {
     const g = window.mw.game;
