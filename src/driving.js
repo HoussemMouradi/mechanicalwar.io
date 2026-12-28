@@ -36,6 +36,8 @@ function create(spot) {
     speed: 0, vx: 0, vz: 0, spin: 0, steer: 0, tool: 0, controls: null,
     crush: {}, crashAt: 0, replaceAt: 0, hits: new Set(),
   };
+  // Moment of inertia of a rectangular chassis rotating about its centre.
+  v.inertia = v.mass * (v.hx ** 2 + v.hz ** 2) / 3;
   orient(v, yaw);
   return v;
 }
@@ -62,6 +64,38 @@ export function contact(a, b) {
   return { depth, x: az < 0 ? -a.sin : a.sin, z: az < 0 ? -a.cos : a.cos };
 }
 
+// Project the supporting corner (or a nearly parallel face) onto the
+// contact tangent (nz, -nx). A 2 cm tolerance keeps flush hits stable.
+function support(box, nx, nz, sign) {
+  const { x, z, hx, hz, cos = 1, sin = 0 } = box;
+  const dx = nx * cos - nz * sin, dz = nx * sin + nz * cos;
+  let centre = x * nz - z * nx, half = 0;
+  if (Math.abs(dx) * hx < 0.01) half += hx * Math.abs(dz);
+  else centre += sign * Math.sign(dx) * hx * dz;
+  if (Math.abs(dz) * hz < 0.01) half += hz * Math.abs(dx);
+  else centre -= sign * Math.sign(dz) * hz * dx;
+  return { lo: centre - half, hi: centre + half };
+}
+
+function contactPoint(a, b, nx, nz, depth = 0) {
+  const reach = a.hx * Math.abs(nx * a.cos - nz * a.sin) + a.hz * Math.abs(nx * a.sin + nz * a.cos);
+  const plane = a.x * nx + a.z * nz - reach + depth;
+  const face = support(a, nx, nz, -1);
+  const other = b ? support(b, nx, nz, 1) : face;
+  // Clip against the reference face. At deep overlap the nearest corner
+  // may have travelled just past the end of the face during this substep.
+  const lo = Math.max(face.lo, other.lo), hi = Math.min(face.hi, other.hi);
+  const ref = face.hi > face.lo ? face : other;
+  const tangent = clamp((lo + hi) / 2, ref.lo, ref.hi);
+  return { x: plane * nx + tangent * nz, z: plane * nz - tangent * nx };
+}
+
+// The same signed lever arm converts yaw to contact velocity and an impulse
+// to torque. A corner is easier to deflect than the centre of a bumper.
+const lever = (v, p, nx, nz) => (p.z - v.z) * nx - (p.x - v.x) * nz;
+const velocity = (v, p, nx, nz) => v.vx * nx + v.vz * nz + v.spin * lever(v, p, nx, nz);
+const inverseMass = (v, p, nx, nz) => 1 / v.mass + lever(v, p, nx, nz) ** 2 / v.inertia;
+
 function sync(p, v) {
   p.x = v.x; p.y = 0; p.z = v.z; p.yaw = v.yaw;
   p.pitch = p.cr = p.mv = p.reload = 0;
@@ -70,33 +104,55 @@ function sync(p, v) {
 
 function drive(v, dt) {
   const { gas = 0, steer = 0, brake, tool } = v.controls || {};
-  v.steer += clamp(steer - v.steer, -5 * dt, 5 * dt);
-  if (v.kind !== 'car') v.tool = clamp(v.tool + (tool ? 1.5 : -1.2) * dt, 0, 1);
+  const car = v.kind === 'car', tracked = v.kind === 'dozer';
+  if (!car) v.tool = clamp(v.tool + (tool ? 1.5 : -1.2) * dt, 0, 1);
 
-  // Rotate the chassis independently of momentum. A handbrake turn keeps
-  // lateral slip until traction returns. The tracked dozer can pivot in place.
-  const speed = forward(v);
-  const turn = v.kind === 'dozer' ? 1 : clamp(speed / 5, -1, 1);
-  const yawRate = v.spin + v.steer * v.turn * turn * (brake ? 1.3 : 1);
-  v.yawRate = yawRate;
-  orient(v, v.yaw + yawRate * dt);
-  v.spin *= Math.exp(-4 * dt);
-  if (Math.abs(v.spin) < 0.01) v.spin = 0;
   let along = forward(v);
-  const grip = v.kind !== 'car' ? 14 : brake ? 1.5 : 8;
-  let slide = (v.vx * v.cos - v.vz * v.sin) * Math.exp(-grip * dt);
+  let slide = v.vx * v.cos - v.vz * v.sin;
   const target = brake ? 0 : gas * v.top * (gas < 0 ? 0.47 : 1);
-  let accel = v.accel;
-  if (brake) accel = 15;
-  else if (!gas) accel = 2.6;
-  else if (along * gas < 0) accel = 14;
-  along += clamp(target - along, -accel * dt, accel * dt);
+  const limit = brake ? 15 : !gas ? 2.6 : along * gas < 0 ? 14 : v.accel;
+  const accel = clamp((target - along) / dt, -limit, limit);
+  along += accel * dt;
+
+  if (tracked) {
+    // Independent track drives can pivot the dozer from rest.
+    v.steer += clamp(steer - v.steer, -5 * dt, 5 * dt);
+    v.spin += clamp(v.steer * v.turn - v.spin, -6 * dt, 6 * dt);
+    slide -= clamp(slide, -16 * dt, 16 * dt);
+  } else {
+    // A two-axle bicycle model. Use the wheel positions and steering angles
+    // from fleet.js. Limit lock at speed to keep full keyboard inputs usable.
+    const front = car ? -1.3 : -1.08, rear = car ? 1.3 : 1.31;
+    const lock = car ? 0.419 : -0.282;
+    const angle = Math.atan2((rear - front) * v.turn, Math.abs(along));
+    const demand = steer * Math.min(1, angle / Math.abs(lock));
+    v.steer += clamp(demand - v.steer, -5 * dt, 5 * dt);
+    const cos = Math.cos(lock * v.steer), sin = Math.sin(lock * v.steer);
+
+    // Cap combined tyre forces. Resolve the lateral velocity at each axle,
+    // including the part due to chassis rotation. Space locks the car's rear
+    // wheels so the tail steps out, with grip returning on release.
+    const grip = Math.sqrt((car ? 22 : 19) ** 2 - accel ** 2);
+    const frontGrip = grip * rear / (rear - front);
+    const rearGrip = (grip - frontGrip) * (car && brake ? 0.28 : 1);
+    const frontSlip = slide + v.spin * front;
+    const rearSlip = slide + v.spin * rear;
+    const df = -clamp(10 * (car ? cos * frontSlip + sin * along : frontSlip), -frontGrip, frontGrip) * dt;
+    const dr = -clamp(10 * (car ? rearSlip : cos * rearSlip + sin * along), -rearGrip, rearGrip) * dt;
+    const fx = car ? df * cos : df, rx = car ? dr : dr * cos;
+    slide += fx + rx;
+    along += (car ? df : dr) * sin;
+    v.spin += (front * fx + rear * rx) * v.mass / v.inertia;
+    v.spin *= Math.exp(-dt);
+  }
+
+  if (Math.abs(v.spin) < 0.001) v.spin = 0;
   if (Math.abs(slide) < 0.01) slide = 0;
   v.vx = slide * v.cos - along * v.sin;
   v.vz = -slide * v.sin - along * v.cos;
   v.x += v.vx * dt;
   v.z += v.vz * dt;
-  v.speed = along;
+  orient(v, v.yaw + v.spin * dt);
 }
 
 export class Driving {
@@ -105,12 +161,18 @@ export class Driving {
     this.time = 0;
     this.vehicles = new Map(spots.map(spot => [spot.id, create(spot)]));
     this.cleared = new Set();
+    this.freight = [];
+  }
+
+  holdFreight({ x, z, hx, hz }, duration) {
+    this.freight.push({ x, z, hx, hz, until: this.time + duration });
   }
 
   list() {
     return Array.from(this.vehicles.values(), v => ({
       id: v.id, kind: v.kind, x: round(v.x), z: round(v.z), yaw: round(v.yaw),
-      speed: round(v.speed), driver: v.driver, steer: round(v.steer), tool: round(v.tool),
+      speed: round(v.speed), spin: round(v.spin), driver: v.driver, steer: round(v.steer), tool: round(v.tool),
+      slide: round(v.vx * v.cos - v.vz * v.sin), locked: v.kind === 'car' && !!v.controls?.brake,
       crush: { ...v.crush },
       health: v.health ? Math.max(0.001, round(v.health)) : 0,
     }));
@@ -125,6 +187,7 @@ export class Driving {
     for (const c of this.host.world.colliders) {
       if (c.vehicleId == null && c.y + c.hy > 0.5 && c.y - c.hy < 1.6 && contact(path, c)) return false;
     }
+    for (const c of this.freight) if (contact(path, c)) return false;
     for (const other of this.vehicles.values()) if (other !== v && contact(path, other)) return false;
     return true;
   }
@@ -153,6 +216,7 @@ export class Driving {
     for (const c of colliders) {
       if (c.vehicleId == null && c.y + c.hy > 0.001 && c.y - c.hy < height && contact(box, c)) return false;
     }
+    for (const c of this.freight) if (contact(box, c)) return false;
     for (const other of this.vehicles.values()) {
       if (other === ignore) continue;
       if (ignore) {
@@ -245,11 +309,42 @@ export class Driving {
     this.host.emit({ type: 'crash', p: [round(x), 0.65, round(z)], speed: round(speed) });
   }
 
+  // Impulse in tonne-metres per second, applied at a world-space point.
+  impulse(v, x, z, p = v) {
+    v.vx += x / v.mass;
+    v.vz += z / v.mass;
+    v.spin += lever(v, p, x, z) / v.inertia;
+    v.speed = forward(v);
+  }
+
+  resolve(a, b, p, nx, nz, impulse, friction) {
+    if (impulse <= 0) return;
+    // Solve normal and tangent together. An off-centre friction impulse
+    // also changes normal speed through yaw, which must not pull a corner
+    // back through the wall. Clamp the solution to the Coulomb cone.
+    const tx = nz, tz = -nx;
+    const slip = velocity(a, p, tx, tz) - (b ? velocity(b, p, tx, tz) : 0);
+    const nn = inverseMass(a, p, nx, nz) + (b ? inverseMass(b, p, nx, nz) : 0);
+    const tt = inverseMass(a, p, tx, tz) + (b ? inverseMass(b, p, tx, tz) : 0);
+    const nt = lever(a, p, nx, nz) * lever(a, p, tx, tz) / a.inertia +
+      (b ? lever(b, p, nx, nz) * lever(b, p, tx, tz) / b.inertia : 0);
+    const ratio = nt / nn;
+    const drag = clamp(-(slip + nt * impulse) / (tt - nt * ratio),
+      -friction * impulse / (1 - friction * ratio), friction * impulse / (1 + friction * ratio));
+    const normal = impulse - ratio * drag;
+    const x = nx * normal + tx * drag, z = nz * normal + tz * drag;
+    this.impulse(a, x, z, p);
+    if (b) this.impulse(b, -x, -z, p);
+  }
+
   wall(v, nx, nz, depth, c) {
     const wasAlive = v.health > 0;
-    const speed = Math.max(0, -v.vx * nx - v.vz * nz);
-    const reach = v.hx * Math.abs(nx * v.cos - nz * v.sin) + v.hz * Math.abs(nx * v.sin + nz * v.cos);
-    const x = v.x - nx * (reach - depth), z = v.z - nz * (reach - depth);
+    const p = contactPoint(v, c, nx, nz, depth);
+    const closing = Math.max(0, -velocity(v, p, nx, nz));
+    const mass = 1 / inverseMass(v, p, nx, nz);
+    // Host.crush uses total vehicle mass. Pass the equivalent speed that
+    // delivers this contact's kinetic energy, excluding free rotation.
+    const speed = closing * Math.sqrt(mass / v.mass);
     const driver = this.host.players.get(v.owner);
     if (c && v.health && (c.partId != null || c.propId != null || c.tankId != null)) {
       // Tracks and hydraulics can keep pushing from a dead stop.
@@ -257,7 +352,7 @@ export class Driving {
         ? 4 * v.controls.gas * Math.max(0, nx * v.sin + nz * v.cos) : 0;
       const pivot = v.kind === 'dozer' ? Math.abs(v.steer) * v.hz : 0;
       const impact = Math.max(speed, push, pivot);
-      if (impact > 0 && this.host.crush(c, v, impact, nx, nz)) {
+      if (impact > 0 && this.host.crush(c, v, impact, nx, nz, p)) {
         // The host may defer rebuilding its collision array until after step().
         this.cleared.add(c);
         if (!v.health) return;
@@ -265,9 +360,8 @@ export class Driving {
         const hardness = c.container ? 0.95 : HARDNESS[c.kind] ?? 0;
         this.dent(v, nx, nz, speed * hardness);
         const cost = resistance / v.mass;
-        v.vx += nx * speed * cost;
-        v.vz += nz * speed * cost;
-        this.crash(v, x, z, speed);
+        this.resolve(v, null, p, nx, nz, closing * mass * cost, 0.12);
+        this.crash(v, p.x, p.z, speed);
         if (speed > 5) this.hit(v.id, speed * cost * 6, driver);
         return;
       }
@@ -277,9 +371,9 @@ export class Driving {
     // Tank explosions can synchronously wreck the vehicle inside crush().
     if (wasAlive && !v.health) return;
     this.dent(v, nx, nz, speed);
-    v.vx += nx * speed * (speed > 3 ? 1.22 : 1);
-    v.vz += nz * speed * (speed > 3 ? 1.22 : 1);
-    this.crash(v, x, z, speed);
+    const bounce = speed > 3 ? 1.18 : 1;
+    this.resolve(v, null, p, nx, nz, closing * mass * bounce, c?.kind === 'metal' ? 0.18 : 0.32);
+    this.crash(v, p.x, p.z, speed);
     if (speed > 4) this.hit(v.id, (speed * speed - 16) * 0.34, driver);
   }
 
@@ -294,13 +388,30 @@ export class Driving {
     for (let i = colliders.length - 1; i >= 0; i--) {
       const c = colliders[i];
       if (!c || c.vehicleId != null || c.y - c.hy >= v.height || c.y + c.hy <= 0.04 || this.cleared.has(c)) continue;
-      if (edge && !c.indestructible && Math.abs(c.y - height) < c.hy + 0.4 && contact(edge, c) &&
-          this.host.crush(c, v, 3)) {
+      // Load stacked freight through the base. A cab grazing the top at
+      // the seam must not deliver a second full-energy blade impact.
+      if (c.container && c.y - c.hy > height && this.host.world.parts?.[c.partId]?.supports?.length) continue;
+      const blade = edge && !c.indestructible && Math.abs(c.y - height) < c.hy + 0.4 && contact(edge, c);
+      if (blade && this.host.crush(c, v, 3, v.sin, v.cos, contactPoint(edge, c, blade.x, blade.z, blade.depth))) {
         this.cleared.add(c);
         continue;
       }
       const n = contact(v, c);
       if (n) this.wall(v, n.x, n.z, n.depth, c);
+    }
+    // Collapsing freight absorbs inward motion once. Preserve steering,
+    // sliding and reverse without counting a fresh crash every substep.
+    for (const c of this.freight) {
+      const n = contact(v, c);
+      if (!n) continue;
+      v.x += n.x * n.depth;
+      v.z += n.z * n.depth;
+      const p = contactPoint(v, c, n.x, n.z);
+      const closing = -velocity(v, p, n.x, n.z);
+      if (closing > 0) {
+        const impulse = closing / inverseMass(v, p, n.x, n.z);
+        this.impulse(v, n.x * impulse, n.z * impulse, p);
+      }
     }
     if (v.x - v.ax < b.minX) this.wall(v, 1, 0, b.minX + v.ax - v.x);
     if (v.x + v.ax > b.maxX) this.wall(v, -1, 0, v.x + v.ax - b.maxX);
@@ -310,30 +421,49 @@ export class Driving {
 
   collide(a, b, n) {
     const share = b.mass / (a.mass + b.mass);
-    const closing = (b.vx - a.vx) * n.x + (b.vz - a.vz) * n.z;
-    const impulse = Math.max(0, closing) * 1.25;
-    const offset = (a.x - b.x) * n.z - (a.z - b.z) * n.x;
-    const spin = clamp(offset * impulse * 0.09, -3, 3);
-    // Credit a parked vehicle pushed into a pedestrian to the rammer.
-    if (closing > 0 && !moving(a) && a.driver == null) a.owner = b.owner;
-    if (closing > 0 && !moving(b) && b.driver == null) b.owner = a.owner;
     a.x += n.x * n.depth * share; a.z += n.z * n.depth * share;
     b.x -= n.x * n.depth * (1 - share); b.z -= n.z * n.depth * (1 - share);
-    a.vx += n.x * impulse * share; a.vz += n.z * impulse * share;
-    b.vx -= n.x * impulse * (1 - share); b.vz -= n.z * impulse * (1 - share);
-    a.spin += spin * share; b.spin += spin * (1 - share);
-    // Use each body's change in normal speed before restitution. A light
-    // car folds more than the much heavier machine it slams into.
-    this.dent(a, n.x, n.z, closing * share);
-    this.dent(b, -n.x, -n.z, closing * (1 - share));
-    if (closing > 4) {
-      this.crash(a, (a.x + b.x) / 2, (a.z + b.z) / 2, closing);
-      const damage = (closing * closing - 16) * 0.48;
-      this.hit(a.id, damage * share, this.host.players.get(b.owner));
-      this.hit(b.id, damage * (1 - share), this.host.players.get(a.owner));
+    const p = contactPoint(a, b, n.x, n.z);
+    const closing = velocity(b, p, n.x, n.z) - velocity(a, p, n.x, n.z);
+    if (closing > 0) {
+      // Credit a parked vehicle pushed into a pedestrian to the rammer.
+      if (!moving(a) && a.driver == null) a.owner = b.owner;
+      if (!moving(b) && b.driver == null) b.owner = a.owner;
+      const mass = 1 / (inverseMass(a, p, n.x, n.z) + inverseMass(b, p, n.x, n.z));
+      const impulse = mass * closing;
+      this.resolve(a, b, p, n.x, n.z, impulse * (closing > 3 ? 1.2 : 1), 0.22);
+      // Only the normal impulse before restitution folds the bodywork.
+      this.dent(a, n.x, n.z, impulse / a.mass);
+      this.dent(b, -n.x, -n.z, impulse / b.mass);
+      if (closing > 4) {
+        this.crash(a, p.x, p.z, closing);
+        const damage = (closing * closing - 16) * mass * 0.48;
+        this.hit(a.id, damage / a.mass, this.host.players.get(b.owner));
+        this.hit(b.id, damage / b.mass, this.host.players.get(a.owner));
+      }
     }
+    // If one chassis is pinned against a wall, that wall can undo the
+    // mass-weighted separation. Project the remaining overlap onto the free
+    // vehicle and stop it pushing through the pinned one on the next step.
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z;
     this.environment(a);
     this.environment(b);
+    const blockedA = (ax - a.x) * n.x + (az - a.z) * n.z;
+    const blockedB = (b.x - bx) * n.x + (b.z - bz) * n.z;
+    const depth = blockedA + blockedB;
+    if (depth > 0.0001 && Math.min(blockedA, blockedB) <= 0) {
+      const free = blockedA > 0 ? b : a;
+      const sign = free === a ? 1 : -1;
+      const nx = n.x * sign, nz = n.z * sign;
+      free.x += depth * nx;
+      free.z += depth * nz;
+      const speed = -velocity(free, p, nx, nz);
+      if (speed > 0) {
+        const correction = speed / inverseMass(free, p, nx, nz);
+        this.impulse(free, nx * correction, nz * correction, p);
+      }
+      this.environment(free);
+    }
   }
 
   pedestrians(v) {
@@ -353,9 +483,8 @@ export class Driving {
       }
       // Include the sweep of a turning blade. Only motion into the target
       // counts, so running alongside a fast car is not a full-speed hit.
-      const turn = v.yawRate || 0;
-      const vx = v.vx + turn * (p.z - v.z), vz = v.vz - turn * (p.x - v.x);
-      const speed = -(vx * n.x + vz * n.z);
+      const point = contactPoint(v, target, n.x, n.z);
+      const speed = -velocity(v, point, n.x, n.z);
       if (speed < 1.5 || v.hits.has(p.id)) continue;
       v.hits.add(p.id);
       const damage = speed ** 2 * Math.sqrt(v.mass);
@@ -363,9 +492,8 @@ export class Driving {
       const shove = [-n.x * kick, Math.min(4, 1 + speed * 0.3), -n.z * kick];
       this.host.damage(p, damage, driver, 'runover', false, undefined, shove);
       this.crash(v, p.x, p.z, speed);
-      const loss = 0.08 / (v.mass + 0.08) * speed;
-      v.vx += n.x * loss;
-      v.vz += n.z * loss;
+      const impulse = speed / (1 / 0.08 + inverseMass(v, point, n.x, n.z));
+      this.impulse(v, n.x * impulse, n.z * impulse, point);
     }
   }
 
@@ -390,6 +518,10 @@ export class Driving {
     // At top speed a car travels at most 40 cm per substep at 20 Hz.
     const elapsed = Math.min(0.25, dt), steps = Math.ceil(elapsed * 60);
     for (let i = 0; i < steps; i++) {
+      const start = this.time - elapsed + i * elapsed / steps;
+      for (let k = this.freight.length - 1; k >= 0; k--) {
+        if (this.freight[k].until <= start) this.freight.splice(k, 1);
+      }
       for (const v of fleet) {
         if (v.driver == null && !moving(v) && !v.tool && !v.steer) continue;
         drive(v, elapsed / steps);
@@ -407,7 +539,7 @@ export class Driving {
       for (const v of fleet) {
         v.speed = moving(v) ? forward(v) : 0;
         if (!moving(v) && v.driver == null) v.owner = null;
-        if (moving(v) || v.yawRate || v.hits.size) this.pedestrians(v);
+        if (moving(v) || v.hits.size) this.pedestrians(v);
         if (v.driver != null) sync(this.host.players.get(v.driver), v);
       }
     }

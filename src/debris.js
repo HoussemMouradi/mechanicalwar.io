@@ -169,6 +169,18 @@ export class Debris {
     }
   }
 
+  blast(wave) {
+    for (const { pieces } of this.groups) for (const p of pieces) {
+      if (p.life <= 0) continue;
+      const kick = wave.fragment(p.pos, 15);
+      if (!kick) continue;
+      p.sleeping = false;
+      p.support = null;
+      p.velocity.x += kick[0]; p.velocity.y += kick[1]; p.velocity.z += kick[2];
+      p.spin.x += kick[2]; p.spin.z -= kick[0];
+    }
+  }
+
   update(dt, colliders, glow) {
     for (const { mesh, pieces } of this.groups) {
       mesh.count = 0;

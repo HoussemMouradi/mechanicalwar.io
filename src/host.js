@@ -2,7 +2,7 @@ import { Demolition, fleetSpots, tankSpots, propBox } from './demolition.js';
 import { Driving } from './driving.js';
 import { Fuel } from './fuel.js';
 import { MAX_HP, TEAM_LIMIT, SCORE_TO_WIN, RESPAWN_DELAY, WEAPONS, PROPS, TEAMS, CHARACTERS } from './config.js';
-import { stepProp } from './props.js';
+import { stepProp } from './prop-physics.js';
 import { SUPPLIES, SUPPLY_SPOTS, GRENADE, freshVitals, clearSegment, stepGrenade } from './survival.js';
 
 const PICK_RANGE = 2.8;
@@ -66,7 +66,7 @@ export class Host {
       dents: [...this.demolition.dents], scars: [...this.demolition.scars] };
   }
 
-  crush(c, v, speed, nx = v.sin, nz = v.cos) {
+  crush(c, v, speed, nx = v.sin, nz = v.cos, point) {
     const driver = this.players.get(v.owner);
     const ram = v.kind !== 'car' && (v.controls?.tool || v.controls?.gas > 0);
     if (speed < 0.8) return false;
@@ -83,11 +83,14 @@ export class Host {
       return true;
     }
     const height = v.kind === 'car' ? 0.62 : v.kind === 'loader' ? 0.35 + 1.65 * v.tool : 0.5 + 0.87 * v.tool;
-    return this.demolition.hit(c, power, driver, [v.x, height, v.z], impulse);
+    const contact = point && [point.x, height, point.z];
+    return this.demolition.hit(c, power, driver, [v.x, height, v.z], impulse, contact);
   }
 
-  scorch(x, y, z, radius, damage, attacker) {
-    this.demolition.area([x, y, z], radius, damage, attacker, true);
+  scorch(x, y, z, radius, damage, attacker, source) {
+    const origin = [x, y, z];
+    const wave = this.demolition.pressure(origin, radius, source);
+    this.demolition.area(wave, damage, attacker, true);
   }
 
   wreck(vehicle, attacker) {
@@ -100,16 +103,38 @@ export class Host {
 
   secondaryBlast(source, attacker, weapon, radius) {
     const origin = [source.x, 0.95, source.z];
-    this.emit({ type: 'blast', p: origin, kind: weapon });
-    const cover = this.world.colliders.filter(c => c.tankId !== source.id && c.vehicleId !== source.id);
+    this.emit({ type: 'blast', p: origin, kind: weapon, radius, source: source.id });
+    this.blast(origin, radius, 325, attacker, weapon, 175, 1, source.id);
+  }
+
+  blast(origin, radius, power, attacker, weapon, damage, selfScale, source) {
+    const reach = weapon === 'rpg' ? radius + 1.5 : radius;
+    const wave = this.demolition.pressure(origin, reach, source);
     for (const t of this.players.values()) {
-      if (!t.alive || (attacker && attacker.team === t.team && attacker !== t)) continue;
-      const target = [t.x, t.y + 0.9, t.z];
-      const d = Math.hypot(...target.map((v, i) => v - origin[i]));
-      if (d >= radius || !clearSegment(origin, target, cover)) continue;
-      this.damage(t, 175 * (1 - d / radius), attacker || t, weapon, false, origin);
+      const self = attacker?.id === t.id;
+      if (!t.alive || (!self && attacker?.team === t.team)) continue;
+      const target = [t.x, t.y + (t.cr ? 0.625 : 0.9), t.z];
+      const ratio = Math.hypot(...target.map((v, i) => v - origin[i])) / radius;
+      if (ratio >= 1) continue;
+      const exposure = wave.player(t);
+      if (!exposure) continue;
+      const falloff = 1 - ratio * (weapon === 'rpg' ? 0.75 : 1);
+      const amount = damage * falloff * exposure * (self ? selfScale : 1);
+      const speed = 12 * (1 - ratio) * exposure;
+      const impulse = !t.vehicle && speed > 0.5 ? wave.kick(target, speed) : undefined;
+      this.damage(t, amount, attacker || t, weapon, false, origin, undefined, impulse);
     }
-    this.demolition.area(origin, radius, 325, attacker);
+
+    // A live canister can be swatted back. Its thrower and fuse stay intact.
+    for (const g of this.grenades.values()) {
+      if (g.smoking || g.remaining <= 0) continue;
+      const pos = [g.x, g.y, g.z];
+      const range = Math.hypot(...pos.map((v, i) => v - origin[i]));
+      if (range >= radius) continue;
+      const kick = wave.kick(pos, 17 * (1 - range / radius) * wave.transmission(pos), 0.48);
+      g.vx += kick[0]; g.vy += kick[1]; g.vz += kick[2];
+    }
+    this.demolition.area(wave, power, attacker);
   }
 
   emit(msg) {
@@ -370,36 +395,31 @@ export class Host {
   }
 
   simulateGrenades(dt) {
-    const steps = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / steps;
+    if (!this.grenades.size) return;
+    const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     let changed = false;
-    for (const g of this.grenades.values()) {
-      g.remaining -= dt;
-      if (!g.smoking) for (let i = 0; i < steps; i++) {
-        stepGrenade(g, h, this.world.colliders, this.world.bounds);
-        if (g.kind === 'molotov' && g.remaining <= 0) break;
+    for (let i = 0; i < steps; i++) {
+      // Advance every throw to the same time before one can kick another.
+      for (const g of this.grenades.values()) {
+        if (!g.smoking) stepGrenade(g, Math.min(h, g.remaining), this.world.colliders, this.world.bounds);
+        g.remaining -= h;
       }
-      if (g.remaining > 0) continue;
-      if (g.smoking) { this.grenades.delete(g.id); changed = true; continue; }
-      const def = GRENADE[g.kind];
-      this.emit({ type: 'detonate', kind: g.kind, id: g.id, p: [r2(g.x), r2(g.y), r2(g.z)], radius: def.radius, duration: def.duration });
-      if (g.kind === 'molotov') {
-        this.grenades.delete(g.id);
-        this.fuel.ignite(g.x, g.y, g.z, def.radius, def.duration, g.owner);
-      } else if (g.kind === 'smoke') {
-        g.smoking = true; g.remaining = def.duration; g.vx = g.vy = g.vz = 0;
-      } else {
-        this.grenades.delete(g.id);
-        if (this.phase === 'live') for (const t of this.players.values()) {
-          if (!t.alive || (t.team === g.team && t.id !== g.by)) continue;
-          const dist = Math.hypot(t.x - g.x, t.y + 0.8 - g.y, t.z - g.z);
-          if (dist > def.radius) continue;
-          if (!clearSegment([g.x, g.y + 0.12, g.z], [t.x, t.y + 0.9, t.z], this.world.colliders)) continue;
-          const amount = def.damage * (1 - dist / def.radius) * (t.id === g.by ? 0.6 : 1);
-          this.damage(t, amount, this.players.get(g.by) || g.owner, 'frag', false, [g.x, g.y, g.z]);
+      for (const g of this.grenades.values()) {
+        if (g.remaining > 1e-8) continue;
+        if (g.smoking) { this.grenades.delete(g.id); changed = true; continue; }
+        const def = GRENADE[g.kind];
+        this.emit({ type: 'detonate', kind: g.kind, id: g.id, p: [r2(g.x), r2(g.y), r2(g.z)], radius: def.radius, duration: def.duration });
+        if (g.kind === 'molotov') {
+          this.grenades.delete(g.id);
+          this.fuel.ignite(g.x, g.y, g.z, def.radius, def.duration, g.owner);
+        } else if (g.kind === 'smoke') {
+          g.smoking = true; g.remaining = def.duration; g.vx = g.vy = g.vz = 0;
+        } else {
+          this.grenades.delete(g.id);
+          this.blast([g.x, g.y, g.z], def.radius, 235, this.players.get(g.by) || g.owner, 'frag', def.damage, 0.6);
         }
-        this.demolition.area([g.x, g.y, g.z], def.radius, 235, g.owner);
+        changed = true;
       }
-      changed = true;
     }
     if (changed) this.emit({ type: 'grenades', list: this.grenadeList() });
   }
@@ -462,15 +482,7 @@ export class Host {
       if (!pos) continue;
       this.cars.delete(car.id);
       this.emit({ type: 'crash', id: car.id, by: car.by, p: pos });
-      for (const t of this.players.values()) {
-        if (!t.alive || (t.team === car.owner.team && t.id !== car.by)) continue;
-        const target = [t.x, t.y + 0.9, t.z];
-        const d = Math.hypot(...target.map((v, i) => v - pos[i]));
-        if (d >= w.blast || !clearSegment(pos, target, this.world.colliders)) continue;
-        const amount = w.dmg * (1 - d / w.blast) * (t.id === car.by ? 0.25 : 1);
-        this.damage(t, amount, car.owner, 'plus', false, pos);
-      }
-      this.demolition.area(pos, w.blast, 355, car.owner);
+      this.blast(pos, w.blast, 355, car.owner, 'plus', w.dmg, 0.25);
     }
   }
 
@@ -517,21 +529,13 @@ export class Host {
     return true;
   }
 
-  detonateRocket(s, [x, y, z]) {
-    this.emit({ type: 'blast', by: s.id, p: [x, y, z] });
+  detonateRocket(s, origin) {
     const w = WEAPONS.rpg;
-    for (const t of this.players.values()) {
-      if (!t.alive || (t.team === s.team && t.id !== s.id)) continue;
-      const d = Math.hypot(t.x - x, t.y + 0.9 - y, t.z - z);
-      if (d > w.blast) continue;
-      if (!clearSegment([x, y, z], [t.x, t.y + 0.9, t.z], this.world.colliders)) continue;
-      const dmg = w.dmg * (1 - d / w.blast * 0.75) * (t.id === s.id ? 0.35 : 1);
-      this.damage(t, dmg, s, 'rpg', false, [x, y, z]);
-    }
-    this.demolition.area([x, y, z], w.blast + 1.5, 380, s);
+    this.emit({ type: 'blast', by: s.id, p: origin, radius: w.blast + 1.5 });
+    this.blast(origin, w.blast, 380, s, 'rpg', w.dmg, 0.35);
   }
 
-  damage(t, amount, s, weapon, head, blast, shove) {
+  damage(t, amount, s, weapon, head, blast, shove, impulse) {
     if (!t.alive || this.phase !== 'live' || !Number.isFinite(amount) || amount <= 0) return;
     t.using = null;
     const key = head ? 'helmet' : 'armor', gear = t[key];
@@ -543,7 +547,7 @@ export class Host {
       if (gear.hp <= 0) t[key] = null;
     }
     t.hp = Math.max(0, Math.round(t.hp - amount));
-    this.emit({ type: 'dmg', shove, t: t.id, hp: t.hp, by: s.id, head, w: weapon, from: [r2(s.x), r2(s.z)] });
+    this.emit({ type: 'dmg', shove, impulse, t: t.id, hp: t.hp, by: s.id, head, w: weapon, from: blast ? [blast[0], blast[2]] : [r2(s.x), r2(s.z)] });
     if (t.hp > 0) { this.sendVitals(t); return; }
     if (t.vehicle) this.driving.exit(t, true);
     t.alive = false;
@@ -617,7 +621,7 @@ export class Host {
       state: 'fly', heldBy: null, thrownBy: harmful ? by : null, thrownAt: now(), hitDone: !harmful,
       x: pos[0], y: pos[1], z: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], spin,
     });
-    this.emit({ type: 'thrown', id: prop.id, by, p: pos, v: vel, spin, harmful });
+    this.emit({ type: 'thrown', id: prop.id, by, p: pos, v: vel, spin, harmful, rotation: [prop.rx, prop.ry, prop.rz] });
     if (supported) this.releaseStack(prop, by);
   }
 
@@ -710,13 +714,12 @@ export class Host {
       if (p.state !== 'fly') continue;
       let rested = false;
       for (let i = 0; i < steps && !rested; i++) {
-        p.contact = null;
-        const speed = Math.hypot(p.vx, p.vz);
         rested = stepProp(p, h, this.world.colliders, this.world.bounds);
+        const speed = p.contactSpeed;
         if (p.contact && speed > 6 && p.thrownBy) {
           const attacker = this.players.get(p.thrownBy);
           const origin = [p.x, p.y, p.z];
-          this.demolition.hit(p.contact, PROPS[p.type].dmg * speed / 12, attacker, origin);
+          this.demolition.hit(p.contact, PROPS[p.type].dmg * speed / 12, attacker, origin, p.contactImpulse, p.contactPoint);
           if (speed > 13 && ['mug', 'plant', 'succulent', 'monitor'].includes(p.type)) {
             this.demolition.hit({ propId: p.id }, speed * 2, attacker, origin);
             if (p.state === 'broken') break;
@@ -726,6 +729,8 @@ export class Host {
       if (p.state === 'broken') continue;
       if (rested || now() - p.thrownAt > 8000) {
         p.state = 'rest';
+        p.thrownBy = null;
+        p.hitDone = true;
         p.vx = p.vy = p.vz = p.spin = p.rx = p.rz = 0;
         this.emit({ type: 'propRest', id: p.id, x: p.x, y: p.y, z: p.z, ry: p.ry });
       }
@@ -741,6 +746,15 @@ export class Host {
     }
     if (this.phase === 'live') {
       this.driving.step(dt);
+      // Shots, grenades and props run before the district broadcast below.
+      // Use the just-integrated hulls, even between two rounded snapshots.
+      for (const c of this.world.colliders) {
+        if (!c.vehicleId) continue;
+        const v = this.driving.vehicles.get(c.vehicleId);
+        if (!v) continue;
+        c.x = v.x; c.z = v.z; c.hx = v.ax; c.hz = v.az;
+        c.hull = v;
+      }
       this.fuel.step(dt);
     }
     this.simulateCars(dt);

@@ -5,7 +5,7 @@ import { workstation, compactDisc, leafFinish } from './studio.js';
 import { materials } from './textures.js';
 import { StaticBatch, beveledBoxGeo, distantPickup } from './geometry.js';
 
-export const GRAVITY = 20;
+export { GRAVITY, stepProp } from './prop-physics.js';
 
 const matCache = new Map();
 function pm(key, params) {
@@ -626,73 +626,4 @@ export class PropInstances extends THREE.Group {
       }
     }
   }
-}
-
-function overlapsBox(px, py, pz, hx, hy, hz, b) {
-  // A resting face must not become a side impact due to floating-point rounding.
-  return Math.abs(px - b.x) < hx + b.hx - 1e-6 && Math.abs(py - b.y) < hy + b.hy - 1e-6 &&
-    Math.abs(pz - b.z) < hz + b.hz - 1e-6;
-}
-
-// Axis-separated AABB physics. Props tumble visually but collide as upright boxes.
-export function stepProp(p, dt, colliders, bounds) {
-  const [hx0, hy, hz0] = PROPS[p.type].half;
-  const c = Math.abs(Math.cos(p.ry)), s = Math.abs(Math.sin(p.ry));
-  const hx = p.type === 'disc' ? hx0 : hx0 * c + hz0 * s;
-  const hz = p.type === 'disc' ? hz0 : hz0 * c + hx0 * s;
-  let grounded = false;
-  const disc = p.type === 'disc';
-  const glide = disc ? Math.min(0.66, Math.hypot(p.vx, p.vz) * 0.032) : 0;
-  p.vy -= GRAVITY * (1 - glide) * dt;
-
-  p.x += p.vx * dt;
-  for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
-    p.x = b.x + Math.sign(p.x - b.x || 1) * (b.hx + hx + 0.001);
-    p.vx *= -0.35; p.vz *= 0.8;
-    p.bounced = true;
-    p.contact = b;
-  }
-  p.z += p.vz * dt;
-  for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
-    p.z = b.z + Math.sign(p.z - b.z || 1) * (b.hz + hz + 0.001);
-    p.vz *= -0.35; p.vx *= 0.8;
-    p.bounced = true;
-    p.contact = b;
-  }
-  p.y += p.vy * dt;
-  for (const b of colliders) {
-    if (b.noProps || !overlapsBox(p.x, p.y, p.z, hx, hy, hz, b)) continue;
-    if (p.vy <= 0 && p.y > b.y) { p.y = b.y + b.hy + hy; grounded = true; }
-    else { p.y = b.y - b.hy - hy - 0.001; }
-    p.vy = Math.abs(p.vy) > 2.5 ? -p.vy * 0.28 : 0;
-  }
-  if (p.y - hy <= 0) {
-    p.y = hy;
-    p.vy = Math.abs(p.vy) > 2.5 ? -p.vy * 0.28 : 0;
-    grounded = true;
-  }
-  p.x = Math.max(bounds.minX + hx, Math.min(bounds.maxX - hx, p.x));
-  p.z = Math.max(bounds.minZ + hz, Math.min(bounds.maxZ - hz, p.z));
-
-  if (grounded) {
-    const f = Math.pow(0.02, dt);
-    p.vx *= f; p.vz *= f;
-    p.spin *= f;
-  }
-  if (disc) {
-    p.ry += p.spin * dt;
-    p.rx = Math.sin(p.ry) * 0.065;
-    p.rz = Math.cos(p.ry) * 0.095;
-  } else {
-    p.rx += p.spin * dt;
-    p.rz += p.spin * 0.6 * dt;
-  }
-  if (grounded && Math.hypot(p.vx, p.vy, p.vz) < 0.5) {
-    p.vx = p.vy = p.vz = 0;
-    p.spin = 0; p.rx = 0; p.rz = 0;
-    return true;
-  }
-  return false;
 }

@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { TEX } from './textures.js';
 import { buildShell } from './weapons.js';
 import { Debris } from './debris.js';
+import { entryFraction } from './survival.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const TAU = Math.PI * 2;
 const MAX_BLASTS = 6;
+const DUST_RAYS = 18;
 const MAX_FIRES = 12;
 const CLOUD = 0, GLOW = 1, WAVE = 2, FLAME = 3, POOL = 4, TONGUE = 5;
 const scratch = new THREE.Vector3();
@@ -180,6 +182,18 @@ function drawBlast(blast, smoke, light) {
     light.draw(pos, GLOW, flash * 1.8, flash * 0.13, 0, 3, 2, 1, Math.max(0, 1 - 4 * t));
   }
 
+  // A low rolling dust front. Each spoke stops at its first solid obstacle.
+  if (age < 0.86 && blast.front) {
+    const t = age / 0.86;
+    for (const { x, z, length, angle } of blast.front) {
+      const distance = Math.min(length, blast.reach * (1 - (1 - t) ** 4));
+      const width = 0.35 + distance * 0.27 + t;
+      scratch.set(pos.x + x * distance, 0.08 + t * width * 0.18, pos.z + z * distance);
+      const opacity = 0.54 * Math.min(1, t * 14) * (1 - t) ** 1.6;
+      smoke.draw(scratch, CLOUD, width, width * 0.58, angle + t, 0.49, 0.41, 0.32, opacity);
+    }
+  }
+
   // The same lobes rise and roll as their incandescent surfaces cool to soot.
   const expansion = 1 - Math.exp(-age * 5);
   for (let i = 0; i < 10; i++) {
@@ -294,7 +308,7 @@ export class Effects {
     this.dust = [];
     this.fires = new Map();
     const texture = plumeTexture();
-    this.smoke = new Particles(scene, texture, MAX_BLASTS * 10 + MAX_FIRES * 7 + 48, false);
+    this.smoke = new Particles(scene, texture, MAX_BLASTS * (10 + DUST_RAYS) + MAX_FIRES * 7 + 48, false);
     // At most 55 flash, flame and spark instances per blast, 34 per pool,
     // plus a halo for each glowing piece of sheet metal.
     this.light = new Particles(scene, texture, MAX_BLASTS * 55 + MAX_FIRES * 34 + 48, true);
@@ -473,7 +487,8 @@ export class Effects {
     this.fires.delete(id);
   }
 
-  explosion(pos, crash = false) {
+  explosion(pos, crash = false, wave) {
+    if (wave) this.debris.blast(wave);
     // Nearby objects can detonate together. Coalesce the overlapping flashes
     // while letting a vehicle upgrade a smaller blast in the same frame.
     const recent = this.blasts.find(b => b.age < 0.07 && b.pos.distanceToSquared(pos) < 0.36);
@@ -486,6 +501,21 @@ export class Effects {
     blast.age = 0;
     blast.scale = crash ? 1.5 : 1;
     blast.phase = Math.random() * TAU;
+    blast.front = null;
+    if (wave && pos.y < wave.radius * 0.6) {
+      // Precompute once, keeping the dust in the existing smoke draw call.
+      blast.reach = Math.sqrt(wave.radius ** 2 - pos.y ** 2) * 0.84;
+      blast.front = [];
+      for (let i = 0; i < DUST_RAYS; i++) {
+        const angle = blast.phase + i * TAU / DUST_RAYS;
+        const x = Math.cos(angle), z = Math.sin(angle);
+        const end = [pos.x + x * blast.reach, 0.08, pos.z + z * blast.reach];
+        let fraction = 1;
+        for (const c of wave.cover) fraction = Math.min(fraction, entryFraction(wave.origin, end, c, 0));
+        const length = fraction * blast.reach;
+        if (length > 0.45) blast.front.push({ x, z, length, angle });
+      }
+    }
     this.blasts.push(blast);
     this.debris.fracture(pos, casing, 'metal', pos, true);
     this.lightBlast(blast);

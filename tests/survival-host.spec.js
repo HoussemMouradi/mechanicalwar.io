@@ -1,27 +1,6 @@
 const { test, expect } = require('@playwright/test');
-const fs = require('fs');
-const path = require('path');
-
-// Exercise the real host and survival modules without WebGL. Only prop physics
-// is stubbed; none of these scenarios create props or depend on its behavior.
-let Host, SUPPLIES, clearSegment, stepGrenade;
-test.beforeAll(async () => {
-  const source = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
-  const url = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
-  const survival = url(source('survival.js'));
-  const config = url(source('config.js'));
-  const demolition = url(source('demolition.js').replace("'./config.js'", JSON.stringify(config))
-    .replace("'./survival.js'", JSON.stringify(survival)));
-  const host = source('host.js')
-    .replace("'./config.js'", JSON.stringify(config))
-    .replace("'./demolition.js'", JSON.stringify(demolition))
-    .replace("'./driving.js'", JSON.stringify(url(source('driving.js'))))
-    .replace("'./fuel.js'", JSON.stringify(url(source('fuel.js'))))
-    .replace("import { stepProp } from './props.js';", 'const stepProp = () => { throw new Error("Unexpected prop simulation"); };')
-    .replace("'./survival.js'", JSON.stringify(survival));
-  ({ Host } = await import(url(host)));
-  ({ SUPPLIES, clearSegment, stepGrenade } = await import(survival));
-});
+const { Host } = require('../src/host.js');
+const { SUPPLIES, clearSegment, stepGrenade } = require('../src/survival.js');
 
 function fixture() {
   const messages = [];
@@ -356,7 +335,7 @@ test('cover and furniture damage replicates, supports late joins and rebuilds on
   host.demolition.step(0);
   expect(host.welcome(b).broken).toEqual([0]);
   expect(messages.find(m => m.type === 'demolition').changes[0][0]).toBe(0);
-  host.demolition.area([0, 1, -3], 4, 350, a);
+  host.demolition.area(host.demolition.pressure([0, 1, -3], 4), 350, a);
   host.demolition.step(119.99);
   expect(host.welcome(b).props[0][7]).toBe('broken');
   expect(host.welcome(b).broken).toEqual([0]);
@@ -749,6 +728,46 @@ test('shots dent freight, then a ram folds the entire stack until the footprint 
   expect(host.welcome(b).broken).toEqual([]);
 });
 
+for (const order of ['base', 'upper']) {
+  test(`a dozer must wait for the falling upper container (${order} collider first)`, () => {
+    const { host, a } = fixture();
+    const base = { id: 0, partId: 0, kind: 'metal', container: true, hp: 210,
+      x: 0, y: 1.3, z: 0, hx: 3.05, hy: 1.3, hz: 1.22 };
+    const upper = { ...base, id: 1, partId: 1, y: 3.9, supports: [0] };
+    host.world.parts = [base, upper];
+    host.world.colliders.push(...(order === 'base' ? [base, upper] : [upper, base]));
+    host.seed();
+    const { driving, demolition } = host;
+    const v = driving.vehicles.get('dozer-1');
+    Object.assign(v, { x: 0, z: 4.2, yaw: 0, sin: 0, cos: 1, ax: v.hx, az: v.hz });
+    Object.assign(a, { x: 2, z: v.z });
+    expect(driving.enter(a, v.id)).toBe(true);
+    v.speed = 8.7;
+    v.vz = -v.speed;
+    function advance(steps) {
+      for (let i = 0; i < steps; i++) {
+        driving.input(a, { gas: 1 });
+        driving.step(0.01);
+        demolition.step(0.01);
+      }
+      expect([v.health, v.vx, v.vz, v.spin].every(Number.isFinite)).toBe(true);
+      expect(v.health).toBeGreaterThan(0);
+    }
+    for (let i = 0; i < 10 && !demolition.broken.has(base.id); i++) advance(1);
+    expect([...demolition.broken.keys()]).toEqual([base.id, upper.id]);
+    // District removes the two original colliders when it receives the break.
+    host.world.colliders = host.world.colliders.filter(c => c !== base && c !== upper);
+    const hp = v.hp;
+    advance(42);
+    expect(v.z).toBeGreaterThanOrEqual(3.78);
+    expect(v.hp).toBe(hp);
+    advance(128);
+    expect(driving.freight).toHaveLength(0);
+    expect(v.z).toBeLessThan(3);
+    expect(v.vz).toBeLessThan(-1);
+  });
+}
+
 test('a nudge tips furniture, a strong impact breaks it and carries the contents forward', () => {
   for (const speed of [3, 14]) {
     const { host, a } = fixture();
@@ -781,4 +800,146 @@ test('a dented container repairs only when clear and regains its full strength',
   expect(host.welcome(a).dents).toEqual([]);
   expect(d.hit(box, 100, a, [10, 1, 7])).toBe(false);
   expect(host.welcome(a).dents).toMatchObject([[0, { axis: 'x', sign: 1 }]]);
+});
+
+test('a breach shields players and furniture for that blast, then exposes them on the next one', () => {
+  const { host, a, b, friend, messages } = fixture();
+  const wall = { id: 0, partId: 0, kind: 'concrete', hp: 85, x: 1.5, y: 1, z: 0, hx: 0.1, hy: 1, hz: 2 };
+  host.world.parts = [wall];
+  host.world.colliders.push(wall);
+  host.world.propSpots.push({ type: 'desk', x: 3.5, y: 0.4, z: 1, ry: 0 });
+  host.seed();
+  a.x = -8;
+  host.detonateRocket(a, [0, 0.9, 0]);
+  expect(host.demolition.broken.has(0)).toBe(true);
+  expect(host.props.get('p0').state).toBe('rest');
+  expect(b.hp).toBe(100);
+  expect(messages.some(m => m.type === 'dmg')).toBe(false);
+  // The world can still contain the old collider until the next snapshot.
+  host.detonateRocket(a, [0, 0.9, 0]);
+  expect(host.props.get('p0').state).toBe('broken');
+  expect(b.hp).toBeLessThan(100);
+  const { impulse } = messages.find(m => m.type === 'dmg');
+  expect(impulse[0]).toBeGreaterThan(4);
+  expect(impulse[1]).toBeGreaterThan(0);
+  expect(friend.hp).toBe(100);
+});
+
+test('crouching behind a low wall reduces both pressure and damage, allies are protected', () => {
+  const result = (height, crouch) => {
+    const { host, a, b, messages } = fixture();
+    if (height) host.world.colliders.push({ x: 1.7, y: height / 2, z: 0, hx: 0.1, hy: height / 2, hz: 1 });
+    b.cr = crouch;
+    host.detonateRocket(a, [0, 0.9, 0]);
+    const hits = messages.filter(m => m.type === 'dmg');
+    expect(hits.some(m => m.t === 'c')).toBe(false);
+    expect(hits.find(m => m.t === 'a').hp).toBeGreaterThan(0);
+    return { hp: b.hp, kick: hits.find(m => m.t === 'b')?.impulse?.[0] || 0 };
+  };
+  const open = result(0, false), partial = result(1.06, false);
+  expect(partial.hp).toBeGreaterThan(open.hp);
+  expect(partial.hp).toBeLessThan(100);
+  expect(partial.kick).toBeCloseTo(open.kick / 3);
+  expect(result(1.06, true)).toEqual({ hp: 100, kick: 0 });
+});
+
+test('a rocket can shunt a parked car into a player behind it and earn a runover point', () => {
+  const { host, a, b, messages } = fixture();
+  const car = host.driving.vehicles.get('garage');
+  Object.assign(car, { x: 2.6, z: 0 });
+  a.x = -9; b.x = 4.3;
+  host.detonateRocket(a, [1.42, 0.75, 0]);
+  expect(b.hp).toBe(100);
+  expect(car.vx).toBeGreaterThan(10);
+  expect(car.owner).toBe(a.id);
+  expect(Math.abs(car.spin)).toBeLessThan(0.001);
+  host.driving.step(0.12);
+  expect(messages.find(m => m.type === 'kill')).toMatchObject({ k: a.id, v: b.id, w: 'runover' });
+  expect(host.score[a.team]).toBe(1);
+  expect(b.alive).toBe(false);
+});
+
+test('blast torque depends on distance to the bumper, while fire and solid cover transfer no momentum', () => {
+  const { host, a } = fixture();
+  const car = host.driving.vehicles.get('garage');
+  Object.assign(car, { x: 3, z: 1.3 });
+  host.scorch(0, 0.6, 0, 6, 14, a);
+  expect(car.vx).toBe(0);
+  host.world.colliders.push({ x: 1, y: 1, z: 0, hx: 0.1, hy: 1, hz: 3 });
+  host.detonateRocket(a, [0, 0.6, 0]);
+  expect(car.vx).toBe(0);
+  expect(car.spin).toBe(0);
+  host.world.colliders = [];
+  host.detonateRocket(a, [0, 0.6, 0]);
+  expect(car.vx).toBeGreaterThan(5);
+  expect(Math.abs(car.spin)).toBeGreaterThan(1);
+  expect(Object.values(car.crush)[0]).toBeGreaterThan(0);
+});
+
+test('live grenades and airborne equipment carry momentum through a second explosion', () => {
+  const { host, a, b } = fixture();
+  host.world.propSpots.push({ type: 'desk', x: 5.8, y: 1, z: 0, ry: 0 });
+  host.seed();
+  const grenade = { id: 'live', kind: 'frag', remaining: 0.8, x: 2, y: 1, z: 0, vx: -1, vy: 0, vz: 0, by: b.id, owner: b };
+  const cloud = { ...grenade, id: 'cloud', kind: 'smoke', smoking: true, vx: 0 };
+  host.grenades.set(grenade.id, grenade);
+  host.grenades.set(cloud.id, cloud);
+  const desk = host.props.get('p0');
+  host.launch(desk, b.id, [desk.x, desk.y, 0], [0, 1, 5], 1, true);
+  host.detonateRocket(a, [0, 0.9, 0]);
+  expect(grenade.vx).toBeGreaterThan(5);
+  expect(grenade).toMatchObject({ by: b.id, remaining: 0.8 });
+  expect(cloud.vx).toBe(0);
+  expect(desk).toMatchObject({ state: 'fly', thrownBy: b.id, vz: 5 });
+  expect(desk.vx).toBeGreaterThan(1);
+  host.simulateProps(0.05);
+  expect(desk.z).toBeGreaterThan(0.2);
+});
+
+test('canisters bank off thin surfaces, bottles stop on contact and fuses do not overshoot a frame', () => {
+  const { host, a, messages } = fixture();
+  function throwAt(kind, material) {
+    const g = { kind, x: 0, y: 1, z: 0, vx: 30, vy: 0, vz: 0, remaining: 2 };
+    const wall = { x: 0.65, y: 1, z: 0, hx: 0.01, hy: 1, hz: 2, kind: material };
+    stepGrenade(g, 0.05, [wall], host.world.bounds);
+    return g;
+  }
+  const metal = throwAt('frag', 'metal'), wood = throwAt('frag', 'wood');
+  expect(metal.vx).toBeLessThan(wood.vx);
+  expect(wood.vx).toBeLessThan(0);
+  expect(metal.x).toBeLessThan(wood.x);
+  const bottle = throwAt('molotov', 'metal');
+  expect(bottle.remaining).toBe(0);
+  expect(bottle.x).toBeCloseTo(0.55);
+  host.grenades.set('test', { id: 'test', kind: 'frag', by: a.id, owner: a,
+    x: 0, y: 1, z: 0, vx: 12, vy: 0, vz: 0, remaining: 0.01 });
+  host.simulateGrenades(0.25);
+  expect(messages.find(m => m.type === 'detonate').p[0]).toBeCloseTo(0.12);
+});
+
+test('a burning tank can scorch adjacent timber through its own casing, with no blast before the fuse', () => {
+  const { host, a, messages } = fixture();
+  const tank = host.fuel.state().tanks[0];
+  const wood = { id: 0, partId: 0, kind: 'wood', x: tank.x + 1, z: tank.z, y: 0.6, hx: 0.2, hy: 0.6, hz: 0.2, hp: 40 };
+  host.world.parts = [wood];
+  host.world.colliders.push(wood, { tankId: tank.id, x: tank.x, y: 0.9, z: tank.z, hx: 0.48, hy: 0.9, hz: 0.48 });
+  host.seed();
+  host.fuel.hit(tank.id, 6, a);
+  host.fuel.step(0.5);
+  expect(host.demolition.damage.get(0)).toBeGreaterThan(0);
+  expect(messages.some(m => m.type === 'blast')).toBe(false);
+});
+
+test('compound cover takes one hit on the nearest exposed surface, independent of collider order', () => {
+  const base = { id: 0, partId: 0, kind: 'concrete', hp: 500, x: 3, y: 0.5, z: 0, hx: 0.3, hy: 0.5, hz: 2 };
+  const ledge = { ...base, x: 3.2, y: 1, hx: 0.1, hy: 0.04 };
+  for (const boxes of [[base, ledge], [ledge, base]]) {
+    const { host, a } = fixture();
+    host.world.parts = [base];
+    host.world.colliders.push(...boxes);
+    host.seed();
+    host.detonateRocket(a, [0, 0.4, 0]);
+    expect(host.demolition.damage.get(0)).toBeCloseTo(380 * (1 - 2.7 / 7));
+    expect(host.demolition.scars.get(0)[0].point).toEqual([2.7, 0.4, 0]);
+  }
 });

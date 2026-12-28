@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { DENT_TRAVEL } from './demolition.js';
-import { GRAVITY } from './props.js';
+import { DENT_TRAVEL, fallTime, FLAT_HEIGHT, FOLD_TIME } from './demolition.js';
 
 // Only damaged containers leave the static batch. Sample the original surface
 // on every update so shared edges stay welded and repeated dents don't drift.
@@ -35,7 +34,7 @@ function fold(shell) {
     const w = lateral * (cross - compression * buckle * (0.095 + 0.075 * pleat)
       - collapse * (0.09 + 0.23 * kink + 0.1 * Math.sin(7 * depth)));
     const ripple = Math.sin(11 * depth + 4 * lateral) + 0.6 * Math.sin(18 * lateral - 6 * depth);
-    const h = height * (2 * part.hy * (1 - collapse) + collapse * (0.14 + 0.052 * ripple)
+    const h = height * (2 * part.hy * (1 - collapse) + collapse * (FLAT_HEIGHT + 0.052 * ripple)
       - compression * (1 - collapse) * near * (0.11 + 0.43 * focus + 0.065 * ripple
         + buckle * (0.13 * pleat - 0.21 * ridge * focus)));
     position.setXYZ(i, alongX ? u : w, h, alongX ? w : u);
@@ -67,18 +66,18 @@ export class Crumple {
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.position.set(part.x, part.y - part.hy, part.z);
         this.world.root.add(mesh);
-        shell = { mesh, part, original: geometry.attributes.position.clone(), compression: 0, collapse: 0, vy: 0 };
+        shell = { mesh, part, original: geometry.attributes.position.clone(), compression: 0, collapse: 0, elapsed: 0 };
         this.shells.set(id, shell);
       }
       const support = part.supports?.[0];
-      const floor = dents.get(support)?.amount === 1 ? 0.14 : part.y - part.hy;
+      const floor = dents.get(support)?.amount === 1 ? FLAT_HEIGHT : part.y - part.hy;
       if (!instant && shell.dent === dent && shell.floor === floor) continue;
       shell.dent = dent;
       shell.floor = floor;
-      if (instant || shell.mesh.position.y < shell.floor) {
-        shell.mesh.position.y = shell.floor;
-        shell.vy = 0;
-      }
+      if (instant || shell.mesh.position.y < shell.floor) shell.mesh.position.y = shell.floor;
+      shell.start = shell.mesh.position.y;
+      shell.airtime = fallTime(shell.start - floor);
+      shell.elapsed = 0;
       if (instant) {
         shell.compression = dent.amount;
         shell.collapse = dent.amount === 1 ? 1 : 0;
@@ -90,16 +89,22 @@ export class Crumple {
   update(dt) {
     for (const shell of this.shells.values()) {
       const { mesh, dent } = shell;
+      let remaining = dt;
       if (mesh.position.y > shell.floor) {
-        shell.vy -= GRAVITY * dt;
-        mesh.position.y = Math.max(shell.floor, mesh.position.y + shell.vy * dt);
-        // The unsupported upper box crumples on landing, not in midair.
-        if (mesh.position.y > shell.floor) continue;
+        // Ballistic drop followed by folding. Split the landing frame so
+        // both phases finish on the same schedule as the host obstruction.
+        shell.elapsed += dt;
+        if (shell.elapsed < shell.airtime) {
+          mesh.position.y = shell.start - (shell.start - shell.floor) * (shell.elapsed / shell.airtime) ** 2;
+          continue;
+        }
+        mesh.position.y = shell.floor;
+        remaining = shell.elapsed - shell.airtime;
       }
       const collapsing = dent.amount === 1 && mesh.position.y === shell.floor;
       if (shell.compression === dent.amount && (!collapsing || shell.collapse === 1)) continue;
-      shell.compression = Math.min(dent.amount, shell.compression + dt * 4);
-      if (collapsing) shell.collapse = Math.min(1, shell.collapse + dt * 3.2);
+      shell.compression = Math.min(dent.amount, shell.compression + remaining * 4);
+      if (collapsing) shell.collapse = Math.min(1, shell.collapse + remaining / FOLD_TIME);
       fold(shell);
     }
   }

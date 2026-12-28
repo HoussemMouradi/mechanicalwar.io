@@ -8,13 +8,24 @@ The fight now extends through the office gates into a 152 × 112 m industrial ya
 
 Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and throws loose items farther out. Press **M** to throw a Molotov. Red radar squares mark fuel cylinders: leave room for the secondary blast. Broken structures and furniture return after 120 seconds of match simulation; occupied locations wait until clear. The ground and perimeter remain solid. The host runs damage, vehicle movement, fire and repairs; fragments and character breakup are local visuals.
 
+### Driving, blasts and movement
+
+![An RPG shatters a concrete barricade and spins a hatchback into the road](docs/blast-physics.jpg)
+
+*Staged in the yard on High with the HUD hidden.*
+
+- **Slide around a corner.** Turn at speed, tap **Space** to lock the hatchback’s rear wheels, then release to recover grip. Hard slides leave tire marks. The loader steers from the rear. Steer a stopped bulldozer to pivot on its tracks.
+- **Make a second impact.** Fire an RPG near one end of a parked car to swing it into an opponent. You earn the runover point. A centered blast pushes it straight and a heavier machine moves less.
+- **Use cover.** Crouch behind low concrete. A wall can shield you from the hit that destroys it. Glass and wood absorb only part of the pressure. Blasts carry your momentum through a jump and can knock a live grenade back without resetting its fuse.
+- **Bank a throw.** Steel returns a harder bounce than wood. Chairs roll, heavy desks skid to a stop and spinning discs glide. Loose objects can tip off a narrow ledge.
+
 ### Ramming and crushing
 
 ![A bulldozer buckles the lower container under a loaded stack](docs/freight-impact.jpg)
 
 *Staged in the yard with the HUD hidden.*
 
-- **Breach cover.** Shots and collisions dent freight containers from the struck side. Watch the radar footprint shrink. Collapse the bottom container to bring down the one above it. The folded steel stays on the ground until repairs.
+- **Breach cover.** Shots and collisions dent freight containers from the struck side. Watch the radar footprint shrink. Collapse the bottom container to bring down the one above it. The falling stack stops the blade until the steel folds flat. The folded steel stays on the ground until repairs.
 - **Clear a path.** A slow nudge can tip a chair or slide a desk. A hard hit separates the seat, back and base or tears the worktop off its legs. Loose equipment flies in the direction of the strike.
 - **Run down opponents.** Aim the nose or rear of a moving vehicle at an opponent. Direct impacts deal more damage than glancing blows. Survivors get knocked back. A lethal hit earns the driver a kill and a team point, including the winning point. Teammates are protected.
 
@@ -125,7 +136,7 @@ the pistol and knife.
 | WASD / ZQSD | Move (layout-independent) |
 | Shift | Walk (silent footsteps) |
 | Ctrl / C | Crouch; crouch mid-jump to tuck your legs and land on desks |
-| Space | Jump |
+| Space | Jump on foot, brake in a vehicle |
 | Mouse | Aim / fire, right-click scopes the AWP |
 | E | Pick up weapons, armor, helmets or supplies; grab an office prop |
 | H / B | Use first aid (or bandage) / energy drink; press again to cancel |
@@ -181,7 +192,7 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The v9 room also synchronizes demolition, driving and fires. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
+The v10 room synchronizes demolition, driving, fires, throw orientation and blast impulses. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 
@@ -253,7 +264,9 @@ apply on the next match.
 
 The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/cannon-es) through an ES module import map and ships a local copy of PeerJS 1.5.4. See the [cannon-es](vendor/cannon-es-LICENSE.txt) and [PeerJS](vendor/peerjs-LICENSE.txt) MIT licenses.
 
-- `src/driving.js` resolves vehicle collisions and calculates impact speed along the contact normal. The host awards damage and points.
+- `src/driving.js` integrates steering, tire grip, planar motion and yaw. Off-center hits transfer both linear and angular momentum. Vehicles can skid and spin but stay upright. `src/tire-marks.js` batches local skid marks and contact shadows.
+- `src/movement.js` sweeps an upright cylinder through cover and vehicle hulls. Player steering, landing and wall feedback run locally.
+- `src/pressure.js` samples cover at detonation. The host resolves damage, points and impulses. Local debris uses the same falloff without sending fragments over the network.
 - `src/demolition.js` tracks damage, support, dents and repairs. `src/crumple.js` folds the textured shells. Players and shots use the same reduced cover boxes.
 - `src/crash.js` deforms the models in `src/fleet.js` from four impact levels per vehicle. The driving and shooting collision boxes stay fixed. Loose parts and glass are local effects.
 - `src/fracture.js` clips impact-centred Voronoi cells for concrete, splits timber and bends steel. Cannon-es uses an irregular prism per chunk and a convex hull per folded sheet.
@@ -273,7 +286,7 @@ The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/c
 - `src/motion.js` computes recoil and first- and third-person poses.
 - `src/weapons.js` and `src/gloves.js` build weapons and first-person arms.
 - `src/characters.js` and `src/heads.js` build the character rigs, clothing and faces.
-- `src/props.js` builds and instances the throwable props and simulates their motion.
+- `src/props.js` builds and instances throwable props. `src/prop-physics.js` simulates tumbling and settling. `src/contacts.js` sweeps both props and grenades against the map and oriented vehicle hulls.
 - `src/graphics.js` owns the office reflection stage, quality-scaled AO and render pixel budgets.
 - `src/fx.js` and `src/audio.js` provide the effects and procedural WebAudio sound.
 - `src/survival.js` defines supply balance, spawn locations, grenade physics and cover intersection. `src/supplies.js` builds loot models and bounded tactical smoke.
