@@ -728,6 +728,46 @@ test('shots dent freight, then a ram folds the entire stack until the footprint 
   expect(host.welcome(b).broken).toEqual([]);
 });
 
+for (const order of ['base', 'upper']) {
+  test(`a dozer must wait for the falling upper container (${order} collider first)`, () => {
+    const { host, a } = fixture();
+    const base = { id: 0, partId: 0, kind: 'metal', container: true, hp: 210,
+      x: 0, y: 1.3, z: 0, hx: 3.05, hy: 1.3, hz: 1.22 };
+    const upper = { ...base, id: 1, partId: 1, y: 3.9, supports: [0] };
+    host.world.parts = [base, upper];
+    host.world.colliders.push(...(order === 'base' ? [base, upper] : [upper, base]));
+    host.seed();
+    const { driving, demolition } = host;
+    const v = driving.vehicles.get('dozer-1');
+    Object.assign(v, { x: 0, z: 4.2, yaw: 0, sin: 0, cos: 1, ax: v.hx, az: v.hz });
+    Object.assign(a, { x: 2, z: v.z });
+    expect(driving.enter(a, v.id)).toBe(true);
+    v.speed = 8.7;
+    v.vz = -v.speed;
+    function advance(steps) {
+      for (let i = 0; i < steps; i++) {
+        driving.input(a, { gas: 1 });
+        driving.step(0.01);
+        demolition.step(0.01);
+      }
+      expect([v.health, v.vx, v.vz, v.spin].every(Number.isFinite)).toBe(true);
+      expect(v.health).toBeGreaterThan(0);
+    }
+    for (let i = 0; i < 10 && !demolition.broken.has(base.id); i++) advance(1);
+    expect([...demolition.broken.keys()]).toEqual([base.id, upper.id]);
+    // District removes the two original colliders when it receives the break.
+    host.world.colliders = host.world.colliders.filter(c => c !== base && c !== upper);
+    const hp = v.hp;
+    advance(42);
+    expect(v.z).toBeGreaterThanOrEqual(3.78);
+    expect(v.hp).toBe(hp);
+    advance(128);
+    expect(driving.freight).toHaveLength(0);
+    expect(v.z).toBeLessThan(3);
+    expect(v.vz).toBeLessThan(-1);
+  });
+}
+
 test('a nudge tips furniture, a strong impact breaks it and carries the contents forward', () => {
   for (const speed of [3, 14]) {
     const { host, a } = fixture();

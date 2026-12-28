@@ -281,8 +281,8 @@ export class District {
     };
   }
 
-  update(dt) {
-    this.crumple.update(dt);
+  update(dt, collapseDt = dt) {
+    this.crumple.update(collapseDt);
     this.rubble.update(dt);
     this.breakaway.update(dt);
     for (const [id, { pos, radius }] of this.burning) audio.burning(id, pos, radius);

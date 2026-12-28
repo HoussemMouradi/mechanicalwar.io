@@ -161,6 +161,11 @@ export class Driving {
     this.time = 0;
     this.vehicles = new Map(spots.map(spot => [spot.id, create(spot)]));
     this.cleared = new Set();
+    this.freight = [];
+  }
+
+  holdFreight({ x, z, hx, hz }, duration) {
+    this.freight.push({ x, z, hx, hz, until: this.time + duration });
   }
 
   list() {
@@ -182,6 +187,7 @@ export class Driving {
     for (const c of this.host.world.colliders) {
       if (c.vehicleId == null && c.y + c.hy > 0.5 && c.y - c.hy < 1.6 && contact(path, c)) return false;
     }
+    for (const c of this.freight) if (contact(path, c)) return false;
     for (const other of this.vehicles.values()) if (other !== v && contact(path, other)) return false;
     return true;
   }
@@ -210,6 +216,7 @@ export class Driving {
     for (const c of colliders) {
       if (c.vehicleId == null && c.y + c.hy > 0.001 && c.y - c.hy < height && contact(box, c)) return false;
     }
+    for (const c of this.freight) if (contact(box, c)) return false;
     for (const other of this.vehicles.values()) {
       if (other === ignore) continue;
       if (ignore) {
@@ -381,6 +388,9 @@ export class Driving {
     for (let i = colliders.length - 1; i >= 0; i--) {
       const c = colliders[i];
       if (!c || c.vehicleId != null || c.y - c.hy >= v.height || c.y + c.hy <= 0.04 || this.cleared.has(c)) continue;
+      // Load stacked freight through the base. A cab grazing the top at
+      // the seam must not deliver a second full-energy blade impact.
+      if (c.container && c.y - c.hy > height && this.host.world.parts?.[c.partId]?.supports?.length) continue;
       const blade = edge && !c.indestructible && Math.abs(c.y - height) < c.hy + 0.4 && contact(edge, c);
       if (blade && this.host.crush(c, v, 3, v.sin, v.cos, contactPoint(edge, c, blade.x, blade.z, blade.depth))) {
         this.cleared.add(c);
@@ -388,6 +398,20 @@ export class Driving {
       }
       const n = contact(v, c);
       if (n) this.wall(v, n.x, n.z, n.depth, c);
+    }
+    // Collapsing freight absorbs inward motion once. Preserve steering,
+    // sliding and reverse without counting a fresh crash every substep.
+    for (const c of this.freight) {
+      const n = contact(v, c);
+      if (!n) continue;
+      v.x += n.x * n.depth;
+      v.z += n.z * n.depth;
+      const p = contactPoint(v, c, n.x, n.z);
+      const closing = -velocity(v, p, n.x, n.z);
+      if (closing > 0) {
+        const impulse = closing / inverseMass(v, p, n.x, n.z);
+        this.impulse(v, n.x * impulse, n.z * impulse, p);
+      }
     }
     if (v.x - v.ax < b.minX) this.wall(v, 1, 0, b.minX + v.ax - v.x);
     if (v.x + v.ax > b.maxX) this.wall(v, -1, 0, v.x + v.ax - b.maxX);
@@ -494,6 +518,10 @@ export class Driving {
     // At top speed a car travels at most 40 cm per substep at 20 Hz.
     const elapsed = Math.min(0.25, dt), steps = Math.ceil(elapsed * 60);
     for (let i = 0; i < steps; i++) {
+      const start = this.time - elapsed + i * elapsed / steps;
+      for (let k = this.freight.length - 1; k >= 0; k--) {
+        if (this.freight[k].until <= start) this.freight.splice(k, 1);
+      }
       for (const v of fleet) {
         if (v.driver == null && !moving(v) && !v.tool && !v.steer) continue;
         drive(v, elapsed / steps);

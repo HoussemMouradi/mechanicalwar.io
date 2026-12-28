@@ -1,10 +1,13 @@
 import { PROPS, WEAPONS } from './config.js';
+import { GRAVITY } from './prop-physics.js';
 import { Pressure } from './pressure.js';
 import { clearSegment } from './survival.js';
 
 const REBUILD = 120;
 // Fraction of the original container span lost just before collapse.
 export const DENT_TRAVEL = 0.36;
+export const FOLD_TIME = 1 / 3.2, FLAT_HEIGHT = 0.14;
+export const fallTime = height => Math.sqrt(2 * Math.max(0, height) / GRAVITY);
 export const fleetSpots = [{ id: 'garage', kind: 'car', x: -34.5, z: 12, yaw: Math.PI }];
 export const tankSpots = [];
 for (const side of [-1, 1]) {
@@ -137,8 +140,23 @@ export class Demolition {
       return false;
     }
     this.damage.delete(key);
-    if (part) this.broken.set(partId, this.elapsed + REBUILD);
-    else {
+    if (part) {
+      this.broken.set(partId, this.elapsed + REBUILD);
+      if (part.container && part.y - part.hy < 0.01) {
+        // The hull loses its shot cover immediately, but a blade must still
+        // wait for the load above it to fall and flatten. Use the live face
+        // so an earlier dent does not shove the vehicle back to the old wall.
+        let duration = FOLD_TIME;
+        for (const id of this.above[partId]) {
+          const upper = this.parts[id];
+          if (!upper.container) continue;
+          const drop = fallTime(upper.y - upper.hy - FLAT_HEIGHT);
+          duration = Math.max(duration, drop + (this.broken.has(id) ? 0 : FOLD_TIME));
+        }
+        const live = this.host.world.colliders.find(c => c.partId === partId);
+        this.host.driving.holdFreight(live || part, duration);
+      }
+    } else {
       prop.state = 'broken';
       this.replacements.set(propId, this.elapsed + REBUILD);
       this.host.releaseStack(prop, attacker?.id, impulse);

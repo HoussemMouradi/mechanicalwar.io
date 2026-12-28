@@ -25,7 +25,7 @@ Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and th
 
 *Staged in the yard with the HUD hidden.*
 
-- **Breach cover.** Shots and collisions dent freight containers from the struck side. Watch the radar footprint shrink. Collapse the bottom container to bring down the one above it. The folded steel stays on the ground until repairs.
+- **Breach cover.** Shots and collisions dent freight containers from the struck side. Watch the radar footprint shrink. Collapse the bottom container to bring down the one above it. The falling stack stops the blade until the steel folds flat. The folded steel stays on the ground until repairs.
 - **Clear a path.** A slow nudge can tip a chair or slide a desk. A hard hit separates the seat, back and base or tears the worktop off its legs. Loose equipment flies in the direction of the strike.
 - **Run down opponents.** Aim the nose or rear of a moving vehicle at an opponent. Direct impacts deal more damage than glancing blows. Survivors get knocked back. A lethal hit earns the driver a kill and a team point, including the winning point. Teammates are protected.
 

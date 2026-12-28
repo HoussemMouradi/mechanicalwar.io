@@ -1803,7 +1803,8 @@ export class Game {
     requestAnimationFrame(this.loop);
     // Keep the main thread free for signaling during the loading overlay.
     if (!this.ready) return;
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const elapsed = this.clock.getDelta();
+    const dt = Math.min(0.05, elapsed);
     const t = now();
     if (this.ready && this.me.alive && !this.paused && !this.me.vehicle) this.movePlayer(dt);
     else if (this.ready && this.me.alive) { this.me.vel.x *= 0.8; this.me.vel.z *= 0.8; }
@@ -1812,7 +1813,7 @@ export class Game {
     this.updateProps(dt);
     this.updateRockets(dt);
     this.updateCars(dt);
-    this.district.update(dt);
+    this.district.update(dt, Math.min(0.25, elapsed));
     this.updateCamera(dt);
     this.updateSupplies(dt, t);
     this.updateViewmodel(dt);
