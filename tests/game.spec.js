@@ -611,6 +611,10 @@ test('late join sees the same breach, missing chair, driver, crushed blade, fire
   await enterOffice(host);
   const ids = await host.evaluate(() => {
     const g = window.mw.game, h = g.host, p = h.players.get(g.me.id);
+    // Compare one snapshot on both tabs. A parked, occupied dozer is prey
+    // and can be wrecked while the guest compiles its shaders.
+    g.worker?.terminate();
+    clearInterval(g.tickTimer);
     const wall = g.world.colliders.find(b => b.partId != null && b.hy > 1 && Math.abs(b.x) < 25);
     const chair = [...h.props.values()].find(o => o.type === 'chair');
     const v = [...h.driving.vehicles.values()].find(v => v.kind === 'dozer');
@@ -641,6 +645,7 @@ test('late join sees the same breach, missing chair, driver, crushed blade, fire
     const g = window.mw.game;
     g.request({ type: 'exit' });
     g.host.demolition.step(120);
+    g.host.tick(0.05);
   });
   for (const page of [host, guest]) {
     await expect.poll(async () => (await state(page)).slice(0, 5)).toEqual([false, true, true, true, null]);
