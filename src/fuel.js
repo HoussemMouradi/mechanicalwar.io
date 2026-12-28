@@ -110,6 +110,12 @@ export class Fuel {
         this.host.damage(player, BURN_DAMAGE * (self ? 0.6 : 1), owner, 'molotov', false);
         burned.add(player);
       }
+      for (const animal of this.host.hunters.animals.values()) {
+        if (!animal.hp || burned.has(animal)) continue;
+        if (!reaches(source, animal, 0.65 * animal.size, this.host.world.colliders)) continue;
+        burned.add(animal);
+        this.host.hunters.hit(animal.id, BURN_DAMAGE, attacker);
+      }
       this.host.scorch(x, y, z, radius, BURN_DAMAGE, attacker, source.id);
     }
   }

@@ -182,6 +182,7 @@ export class Demolition {
     const time = performance.now();
     if (time < p.nextImpact) return;
     p.nextImpact = time + w.rate * 750;
+    if (!w.melee) this.host.hunters.noise(p.x, p.z);
     const start = [p.x, p.y + (p.cr ? 1.12 : 1.64), p.z];
     const { colliders } = this.host.world;
     const boxes = colliders.filter(b => !b.propId);
@@ -189,6 +190,7 @@ export class Demolition {
     for (const end of msg.e.slice(0, w.pellets || 1)) {
       if (!Array.isArray(end) || end.length !== 3 || !end.every(Number.isFinite)) continue;
       if (Math.hypot(...end.map((x, i) => x - start[i])) > w.range + 0.65) continue;
+      if (this.host.shootHunter(p, w, start, end, boxes)) continue;
       const box = boxes.find(b => distance(end, b) < 0.025);
       if (!box || !clearSegment(start, end, colliders.filter(c => c !== box && (!box.propId || c.propId !== box.propId)))) continue;
       this.hit(box, w.dmg, p, start, undefined, end);

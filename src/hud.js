@@ -5,6 +5,8 @@ import { SUPPLIES } from './survival.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export function weaponLabel(w) {
+  if (w === 'raptor') return 'Bite';
+  if (w === 'hunt') return 'Hunted';
   if (w === 'runover') return 'Run over';
   const name = w?.startsWith('prop:') ? PROPS[w.slice(5)]?.name : WEAPONS[w]?.name || SUPPLIES[w]?.name;
   return name || w || '?';
@@ -37,7 +39,7 @@ export class Hud {
     this.radarImg = c;
   }
 
-  radar(me, players, now) {
+  radar(me, players, now, pack) {
     const ctx = this.radarCtx, W = this.radarCanvas.width, b = this.world.bounds;
     const scale = 3.2;
     ctx.clearRect(0, 0, W, W);
@@ -64,6 +66,21 @@ export class Hud {
       ctx.strokeStyle = '#53fbff'; ctx.lineWidth = 0.41;
       ctx.strokeRect(-1.6, -1.6, 3.2, 3.2);
       ctx.fillStyle = '#ffc11f'; ctx.fillRect(-0.9, -0.9, 1.8, 1.8);
+      ctx.restore();
+    }
+    for (const d of pack.values()) {
+      if (!d.hp || d.smokeHidden) continue;
+      ctx.save();
+      ctx.translate(d.x, d.z);
+      ctx.rotate(-d.yaw);
+      if (d.alert) {
+        ctx.strokeStyle = '#ff9a32'; ctx.lineWidth = 0.35;
+        ctx.beginPath(); ctx.arc(0, 0, 2.7 + 0.4 * Math.sin(now * 0.01), 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = d.attack ? '#ff5b32' : '#ffb448';
+      ctx.strokeStyle = '#361a0b'; ctx.lineWidth = 0.4;
+      ctx.beginPath(); ctx.moveTo(0, -2.4); ctx.lineTo(1.65, 1.5); ctx.lineTo(0, 0.7); ctx.lineTo(-1.65, 1.5);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
     for (const p of players.values()) {
@@ -167,8 +184,8 @@ export class Hud {
   killfeed(killer, victim, weapon, head, mine) {
     const row = document.createElement('div');
     row.className = 'kf' + (mine ? ' mine' : '');
-    const k = killer ? `<b style="color:${TEAMS[killer.team]?.color}">${esc(killer.name)}</b>` : '';
-    row.innerHTML = `${k}<span class="kw">${esc(weaponLabel(weapon))}${head ? ' <i class="hs">&#9673;</i>' : ''}</span><b style="color:${TEAMS[victim.team]?.color}">${esc(victim.name)}</b>`;
+    const k = killer ? `<b style="color:${TEAMS[killer.team]?.color ?? '#ffb448'}">${esc(killer.name)}</b>` : '';
+    row.innerHTML = `${k}<span class="kw">${esc(weaponLabel(weapon))}${head ? ' <i class="hs">&#9673;</i>' : ''}</span><b style="color:${TEAMS[victim.team]?.color ?? '#ffb448'}">${esc(victim.name)}</b>`;
     $('killfeed').prepend(row);
     while ($('killfeed').children.length > 6) $('killfeed').lastChild.remove();
     setTimeout(() => row.classList.add('fade'), 6000);
@@ -189,8 +206,10 @@ export class Hud {
     p.classList.toggle('show', !!text);
   }
 
-  enemyName(name) {
+  enemyName(name, hunter) {
     const e = $('enemyName');
+    e.classList.toggle('hunter', !!hunter);
+    if (hunter) e.style.setProperty('--life', Math.round(100 * hunter.hp / hunter.maxHp) + '%');
     e.textContent = name || '';
     e.classList.toggle('show', !!name);
   }

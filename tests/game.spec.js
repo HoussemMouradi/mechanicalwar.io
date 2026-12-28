@@ -272,6 +272,13 @@ test('two tabs share the one room: first hosts, second joins and can shoot', asy
     const r = [...window.mw.game.remotes.values()][0];
     return Math.abs(r.rz + 6) < 0.3;
   })).toBe(true);
+  // A guest gets both the pack in the welcome and its subsequent host updates.
+  expect(await b.evaluate(() => window.mw.game.pack.animals.size)).toBe(6);
+  await a.evaluate(() => {
+    const g = window.mw.game;
+    g.host.hunters.hit('raptor5', 24, g.host.players.get(g.me.id));
+  });
+  await expect.poll(() => b.evaluate(() => window.mw.game.pack.animals.get('raptor5')?.hp)).toBe(106);
   // The host only accepts primary-weapon hits for guns it granted, so shoot with the spawn Glock.
   await b.evaluate(async () => {
     const g = window.mw.game;
@@ -283,6 +290,42 @@ test('two tabs share the one room: first hosts, second joins and can shoot', asy
   await a.evaluate(() => window.mw.game.renderNow());
   await b.evaluate(() => window.mw.game.renderNow());
   expect(errors.all || errors).toEqual([]);
+});
+
+test('a yard encounter supports aimed shots, bite attribution and a fresh match', async ({ page }) => {
+  const errors = collectErrors(page);
+  await mockPeer(page, { offline: true });
+  await enterOffice(page);
+  const report = await page.evaluate(() => {
+    const g = window.mw.game, h = g.host, m = g.me, p = h.players.get(m.id);
+    const d = h.hunters.animals.get('raptor5');
+    Object.assign(d, { x: 0, z: 40, speed: 0, yaw: Math.PI, cooldown: 0, nextSense: 0 });
+    m.pos.set(0, 0, 48);
+    m.onGround = true;
+    h.updateMovement(p, g.localState());
+    g.pack.sync(h.hunters.list(), true);
+    const visual = g.pack.animals.get(d.id);
+    g.camera.position.set(0, 1.64, 48);
+    const head = visual.boxes.find(b => b.head);
+    g.camera.lookAt(head.x, head.y, head.z);
+    g.updateHud(performance.now());
+    const named = document.querySelector('#enemyName.hunter.show')?.textContent;
+    g.equip('secondary', true);
+    g.wep.drawT = 0;
+    g.fire();
+    const hp = d.hp;
+    // Step the actual attack against the player rather than sending a fake death.
+    p.z = m.pos.z = 42.6;
+    p.hp = m.hp = 10;
+    for (let i = 0; i < 20 && p.alive; i++) h.hunters.step(0.05);
+    const result = { hp, named, dead: !m.alive, killer: document.querySelector('#killerName').textContent,
+      weapon: document.querySelector('#killerWeapon').textContent, score: { ...g.score } };
+    h.restartMatch();
+    return { ...result, count: g.pack.animals.size, full: visual.hp === visual.maxHp };
+  });
+  expect(report).toEqual({ hp: 32, named: 'Raptor', dead: true, killer: 'Raptor', weapon: 'Bite',
+    score: { 1: 0, 2: 0 }, count: 6, full: true });
+  expect(errors).toEqual([]);
 });
 
 test('206 Plus showroom, flight, hand exchange and return are shared by both players', async ({ context }) => {
@@ -472,7 +515,7 @@ test('failed joins require an explicit retry or solo practice', async ({ page })
   expect(await page.evaluate(() => !!(mw.game.ready || mw.game.host))).toBe(false);
   await page.evaluate(() => { window.Peer = window.workingPeer; });
   await page.click('#retryOnline');
-  await expect(page.locator('#netBadge')).toHaveText('V9 · HOST · 1/16', { timeout: 15000 });
+  await expect(page.locator('#netBadge')).toHaveText('V11 · HOST · 1/16', { timeout: 15000 });
   await expect(page.locator('#networkIssue')).toBeHidden();
 });
 

@@ -1,8 +1,8 @@
-export const VERSION = 'mw-office-v10';
+export const VERSION = 'mw-office-v11';
 
 // Everyone lands in the same room: there is no room selection any more.
-// v10 shares the new prop solver, blast impulses and vehicle slip state.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v10';
+// v11 includes the roaming pack in match snapshots and damage events.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v11';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;

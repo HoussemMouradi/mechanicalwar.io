@@ -1,4 +1,4 @@
-// Procedural, positional audio built on WebAudio. No asset files needed.
+// Positional WebAudio. Creature calls use local samples, all other sounds are synthesized.
 const SHOT = {
   glock: { freq: 1400, q: 0.8, len: 0.16, gain: 0.55, thump: 140 },
   mp5: { freq: 900, q: 0.6, len: 0.1, gain: 0.3, thump: 110 },
@@ -67,6 +67,7 @@ export class Audio {
     this.fires = new Map();
     this.loopBuffers = new Map();
     this.nextSwap = 0;
+    this.calls = new Map();
   }
 
   ensure() {
@@ -253,6 +254,29 @@ export class Audio {
       clack(3300, 0.47, 0.104);
     }
     if (type === 'plus') this.tone({ freq: 178 + 72 * cue, to: 1.72, len: 0.28, gain: 0.22, dest });
+  }
+
+  async raptor(cue, pos, size) {
+    if (!this.volume || this.distance(pos) > 42 || !this.ensure()) return;
+    const ctx = this.ctx, start = ctx.currentTime;
+    if (!this.calls.has(cue)) {
+      const url = new URL('../assets/raptor-' + cue + '.mp3', import.meta.url);
+      url.search = new URL(import.meta.url).search;
+      this.calls.set(cue, fetch(url).then(res => res.arrayBuffer())
+        .then(data => ctx.decodeAudioData(data)).catch(() => null));
+    }
+    const buffer = await this.calls.get(cue);
+    if (!this.volume || ctx.currentTime - start > 0.5) return;
+    const dest = this.out(pos, 'equalpower');
+    if (!buffer) {
+      this.burst({ freq: 340, q: 1.4, len: 0.38, gain: 0.45, sweep: 0.32, dest });
+      return;
+    }
+    const call = ctx.createBufferSource();
+    call.buffer = buffer;
+    call.playbackRate.value = (0.97 + Math.random() * 0.06) / size;
+    call.connect(dest);
+    call.start();
   }
 
   step(pos, surface = 'carpet') {
