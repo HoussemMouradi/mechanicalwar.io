@@ -1,8 +1,8 @@
-export const VERSION = 'mw-office-v9';
+export const VERSION = 'mw-office-v10';
 
 // Everyone lands in the same room: there is no room selection any more.
-// v9 adds deformed cover, directional impacts and vehicle knockback.
-export const ROOM_ID = 'mechanicalwar-io-office-main-v9';
+// v10 shares the new prop solver, blast impulses and vehicle slip state.
+export const ROOM_ID = 'mechanicalwar-io-office-main-v10';
 
 export const MAX_HP = 100;
 export const TEAM_LIMIT = 8;

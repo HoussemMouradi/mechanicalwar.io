@@ -1,5 +1,6 @@
-import { contact } from './driving.js';
+import { CROUCH_H, STAND_H, RUN_SPEED, overlap, stepPlayer } from './movement.js';
 import { District } from './district.js';
+import { Pressure } from './pressure.js';
 import { propBox } from './demolition.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -29,8 +30,7 @@ import { SUPPLIES, clearSegment } from './survival.js';
 import { buildSupply, disposeSupply, SmokeEffects } from './supplies.js';
 import { createOfficeEnvironment, OfficeAOPass, OfficeWorldPass, renderPixelRatio } from './graphics.js';
 
-const RADIUS = 0.3, STAND_H = 1.8, CROUCH_H = 1.25, EYE_STAND = 1.64, EYE_CROUCH = 1.12;
-const GRAVITY = 20, JUMP_V = 6.6, STEP = 0.36, RUN_SPEED = 6.0;
+const EYE_STAND = 1.64, EYE_CROUCH = 1.12;
 const INTERACT_RANGE = 2.5;
 const now = () => performance.now();
 const v3 = () => new THREE.Vector3();
@@ -48,7 +48,7 @@ export class Game {
     this.onPauseChange = onPauseChange || (() => {});
     this.me = {
       id: 'p_' + Math.random().toString(36).slice(2, 10), name: profile.name, team: profile.team, char: profile.char,
-      pos: v3(), vel: v3(), yaw: 0, pitch: 0, onGround: true, crouch: 0, crouching: false,
+      pos: v3(), vel: v3(), yaw: 0, pitch: 0, onGround: true, jumpGrace: 0, crouch: 0, crouching: false,
       hp: MAX_HP, armor: null, helmet: null, boost: 0, bag: { bandage: 0, firstaid: 0, energy: 0, frag: 0, smoke: 0 }, using: null, alive: true, kills: 0, deaths: 0, diedAt: 0, killer: null,
       inv: this.freshInventory(), slot: 'secondary', prevSlot: 'melee', prop: null,
     };
@@ -1033,6 +1033,13 @@ export class Game {
     for (const [id, s] of this.supplies) if (!seen.has(id)) { disposeSupply(s.mesh); this.supplies.delete(id); }
   }
 
+  explosion(pos, radius, source, crash = false) {
+    const wave = new Pressure(pos.toArray(), radius, this.world.colliders, source);
+    this.district.rubble.blast(wave);
+    this.fx.explosion(pos, crash, wave);
+    audio.explosion(pos);
+  }
+
   syncGrenades(list = []) {
     const seen = new Set();
     for (const s of list) {
@@ -1220,8 +1227,7 @@ export class Game {
           this.shake = Math.max(this.shake, 0.09 - pos.distanceTo(this.camera.position) * 0.006);
           break;
         }
-        this.fx.explosion(pos, true);
-        audio.explosion(pos);
+        this.explosion(pos, WEAPONS.plus.blast, undefined, true);
         this.shake = Math.max(this.shake, 0.13 - pos.distanceTo(this.camera.position) * 0.006);
         break;
       }
@@ -1255,10 +1261,11 @@ export class Game {
         break;
       }
       case 'dmg': {
-        if (msg.shove && msg.by === m.id) this.hud.hitmarker(false);
+        if ((msg.shove || msg.impulse) && msg.by === m.id && msg.t !== m.id) this.hud.hitmarker(false);
         if (msg.t === m.id) {
-          if (msg.shove && msg.hp > 0) {
-            m.vel.fromArray(msg.shove);
+          if ((msg.shove || msg.impulse) && msg.hp > 0) {
+            if (msg.impulse) m.vel.add(v3().fromArray(msg.impulse)).clampLength(0, 22);
+            else m.vel.fromArray(msg.shove);
             m.onGround = false;
             this.shake = Math.max(this.shake, 0.075);
           }
@@ -1316,7 +1323,7 @@ export class Game {
         if (msg.kind === 'molotov') { audio.fracture(pos, 'glass'); break; }
         if (msg.kind === 'smoke') this.smokeEffects.add(msg.id, msg.p, msg.radius, msg.duration);
         else {
-          this.fx.explosion(pos); audio.explosion(pos);
+          this.explosion(pos, msg.radius);
           this.shake = Math.max(this.shake, Math.max(0, 0.07 - pos.distanceTo(this.camera.position) * 0.004));
         }
         break;
@@ -1349,6 +1356,7 @@ export class Game {
           state: 'fly', heldBy: null, x: msg.p[0], y: msg.p[1], z: msg.p[2], vx: msg.v[0], vy: msg.v[1], vz: msg.v[2],
           spin: msg.spin, mine: msg.by === m.id && msg.harmful, hitDone: false, settled: false,
         });
+        if (msg.rotation) [p.rx, p.ry, p.rz] = msg.rotation;
         p.mesh.visible = true;
         this.propInstances.syncContacts(this.props);
         if (PROPS[p.type].solid) this.district.syncColliders();
@@ -1371,13 +1379,12 @@ export class Game {
       }
       case 'blast': {
         const pos = new THREE.Vector3(...msg.p);
-        this.fx.explosion(pos);
+        this.explosion(pos, msg.radius ?? 7, msg.source);
         if (msg.kind) {
           const tank = msg.kind === 'tank';
           this.fx.fracture(pos, tank ? v3().set(0.96, 1.8, 0.96) : v3().set(2, 1.6, 4), tank ? 'tank' : 'metal', pos);
           audio.fracture(pos, tank ? 'tank' : 'metal');
         }
-        audio.explosion(pos);
         const d = pos.distanceTo(this.camera.position);
         this.shake = Math.max(this.shake, Math.max(0, 0.08 - d * 0.004));
         this.rockets = this.rockets.filter(r => { if (r.owner === msg.by) { this.scene.remove(r.mesh); return false; } return true; });
@@ -1470,6 +1477,7 @@ export class Game {
     m.vel.set(0, 0, 0);
     m.yaw = s.yaw; m.pitch = 0;
     m.crouching = false; m.crouch = 0;
+    m.onGround = m.pos.y <= 0; m.jumpGrace = 0;
     this.recoil.x = this.recoil.y = 0;
     this.resetLife();
     this.applyVitals(s.vitals);
@@ -1478,14 +1486,7 @@ export class Game {
   /* ================= simulation ================= */
 
   overlaps(x, y, z, h) {
-    for (const c of this.world.colliders) {
-      if (Math.abs(x - c.x) >= RADIUS + c.hx || Math.abs(z - c.z) >= RADIUS + c.hz ||
-          y >= c.y + c.hy - 1e-4 || y + h <= c.y - c.hy + 1e-4) continue;
-      if (!c.hull) return c;
-      const hit = contact(c.hull, { x, z, hx: RADIUS, hz: RADIUS });
-      if (hit) return { ...c, hit };
-    }
-    return null;
+    return overlap(this.world.colliders, x, y, z, h);
   }
 
   movePlayer(dt) {
@@ -1526,65 +1527,17 @@ export class Game {
     if (m.crouching && m.onGround) max *= 0.36;
     if (this.wep.scoped) max *= 0.6;
 
-    if (m.onGround) {
-      const accel = wish.lengthSq() ? 11 : 9;
-      const t = Math.min(1, accel * dt);
-      m.vel.x += (wish.x * max - m.vel.x) * t;
-      m.vel.z += (wish.z * max - m.vel.z) * t;
-      if (K.has('Space')) { m.vel.y = JUMP_V; m.onGround = false; this.jumped = true; }
-    } else {
-      const cur = Math.hypot(m.vel.x, m.vel.z);
-      m.vel.x += wish.x * max * 2.2 * dt;
-      m.vel.z += wish.z * max * 2.2 * dt;
-      const nh = Math.hypot(m.vel.x, m.vel.z), cap = Math.max(cur, max);
-      if (nh > cap) { m.vel.x *= cap / nh; m.vel.z *= cap / nh; }
+    const { landing, slam } = stepPlayer(m, this.world, wish, max, K.has('Space'), dt);
+    if (slam > 8) {
+      audio.impact(m.pos, true);
+      this.shake = Math.max(this.shake, Math.min(0.06, slam * 0.003));
+      this.kick.z += Math.min(0.045, slam * 0.003);
+    } else if (landing > 6) {
+      audio.land(null);
+      const weight = Math.min(1.8, landing / 6.6);
+      this.kick.z += 0.02 * weight;
+      this.camDip = 0.12 * weight;
     }
-    m.vel.y -= GRAVITY * dt;
-
-    const h = m.crouching ? CROUCH_H : STAND_H;
-    const wasGround = m.onGround, fallV = m.vel.y;
-    const stepUp = (c) => {
-      const top = c.y + c.hy, rise = top - m.pos.y;
-      if (wasGround && rise > 0 && rise <= STEP && !this.overlaps(m.pos.x, top + 0.001, m.pos.z, h)) { m.pos.y = top + 0.001; return true; }
-      return false;
-    };
-    const separate = ({ x, z, depth }) => {
-      m.pos.x -= x * (depth + 0.001);
-      m.pos.z -= z * (depth + 0.001);
-      const inward = Math.max(0, x * m.vel.x + z * m.vel.z);
-      m.vel.x -= x * inward;
-      m.vel.z -= z * inward;
-    };
-    m.pos.x += m.vel.x * dt;
-    let c;
-    while ((c = this.overlaps(m.pos.x, m.pos.y, m.pos.z, h))) {
-      if (stepUp(c)) continue;
-      if (c.hit) { separate(c.hit); break; }
-      m.pos.x = m.pos.x > c.x ? c.x + c.hx + RADIUS + 1e-3 : c.x - c.hx - RADIUS - 1e-3;
-      m.vel.x = 0;
-      break;
-    }
-    m.pos.z += m.vel.z * dt;
-    while ((c = this.overlaps(m.pos.x, m.pos.y, m.pos.z, h))) {
-      if (stepUp(c)) continue;
-      if (c.hit) { separate(c.hit); break; }
-      m.pos.z = m.pos.z > c.z ? c.z + c.hz + RADIUS + 1e-3 : c.z - c.hz - RADIUS - 1e-3;
-      m.vel.z = 0;
-      break;
-    }
-    m.pos.y += m.vel.y * dt;
-    m.onGround = false;
-    if ((c = this.overlaps(m.pos.x, m.pos.y, m.pos.z, h))) {
-      if (m.vel.y <= 0) { m.pos.y = c.y + c.hy; m.onGround = true; }
-      else m.pos.y = c.y - c.hy - h - 1e-3;
-      m.vel.y = 0;
-    }
-    if (m.pos.y <= 0) { m.pos.y = 0; m.vel.y = 0; m.onGround = true; }
-    const b = this.world.bounds;
-    m.pos.x = Math.max(b.minX + 0.5, Math.min(b.maxX - 0.5, m.pos.x));
-    m.pos.z = Math.max(b.minZ + 0.5, Math.min(b.maxZ - 0.5, m.pos.z));
-
-    if (m.onGround && !wasGround && fallV < -6) { audio.land(null); this.kick.z += 0.02; this.camDip = 0.12; }
     const speed = Math.hypot(m.vel.x, m.vel.z);
     if (m.onGround && speed > 3.3) {
       this.stepDist += speed * dt;
@@ -1674,10 +1627,9 @@ export class Game {
       if (p.state !== 'fly' || p.settled) continue;
       const steps = Math.ceil(dt / (1 / 120)), h = dt / steps;
       for (let i = 0; i < steps; i++) {
-        p.bounced = false;
         const speed = Math.hypot(p.vx, p.vy, p.vz);
         if (stepProp(p, h, this.world.colliders, this.world.bounds)) { p.settled = true; break; }
-        if (p.bounced && speed > 4) audio.impact(new THREE.Vector3(p.x, p.y, p.z), PROPS[p.type].heavy || speed > 12);
+        if (p.bounced && p.impactSpeed > 4) audio.impact(new THREE.Vector3(p.x, p.y, p.z), PROPS[p.type].heavy || p.impactSpeed > 12);
         if (p.mine && !p.hitDone && speed > 3) this.propHitCheck(p, speed);
       }
       this.placeProp(p);

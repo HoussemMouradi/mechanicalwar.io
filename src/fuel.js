@@ -92,7 +92,7 @@ export class Fuel {
       if (fire.expires + TIME_EPSILON >= this.time) sources.push(fire);
     }
     for (const tank of this.tanks.values()) {
-      if (tank.burning) sources.push({ x: tank.x, y: 0.9, z: tank.z, radius: 1.65, attacker: tank.attacker });
+      if (tank.burning) sources.push({ id: tank.id, x: tank.x, y: 0.9, z: tank.z, radius: 1.65, attacker: tank.attacker });
     }
     if (!sources.length || this.host.phase === 'end') return;
     const burned = new Set();
@@ -110,7 +110,7 @@ export class Fuel {
         this.host.damage(player, BURN_DAMAGE * (self ? 0.6 : 1), owner, 'molotov', false);
         burned.add(player);
       }
-      this.host.scorch(x, y, z, radius, BURN_DAMAGE, attacker);
+      this.host.scorch(x, y, z, radius, BURN_DAMAGE, attacker, source.id);
     }
   }
 

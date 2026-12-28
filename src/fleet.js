@@ -433,7 +433,7 @@ function counterweight(body, loader, paint) {
   body.add(new THREE.TorusGeometry(0.084, 0.027, 6, 14), 'orange', trs(0, 0.518, z + 0.203));
 }
 
-const trackFront = -1.1, trackRear = 1.724, trackRadius = 0.424, trackHeight = 0.49;
+const trackX = 0.884, trackFront = -1.1, trackRear = 1.724, trackRadius = 0.424, trackHeight = 0.49;
 const straight = trackRear - trackFront, turn = trackRadius * PI;
 const beltLength = 2 * (straight + turn), shoes = 46;
 
@@ -443,7 +443,7 @@ function crawler(root, body) {
   body.panel('graphite', 1.19, 0.326, 0.036, 0, 1.248, 2.317);
   for (let i = 0; i < 4; i++) body.box('steel', 1.101, 0.021, 0.032, 0, 1.148 + i * 0.063, 2.344, 0.32);
   for (const s of sides) {
-    const x = s * 0.884;
+    const x = s * trackX;
     body.panel('graphite', 0.39, 0.657, 2.91, x, trackHeight, 0.312);
     body.panel('steel', 0.441, 0.313, 2.67, x, trackHeight, 0.312);
     for (const z of [trackFront, trackRear]) {
@@ -488,7 +488,7 @@ function moveTrack(links, side, distance) {
     const angle = (second ? PI : 0) + Math.max(0, run - straight) / trackRadius;
     const z = second ? trackRear - Math.min(run, straight) : trackFront + Math.min(run, straight);
     linkMatrix.makeRotationX(angle);
-    linkMatrix.setPosition(side * 0.884, trackHeight + trackRadius * Math.cos(angle), z + trackRadius * Math.sin(angle));
+    linkMatrix.setPosition(side * trackX, trackHeight + trackRadius * Math.cos(angle), z + trackRadius * Math.sin(angle));
     links.setMatrixAt(offset + i, linkMatrix);
   }
   links.instanceMatrix.needsUpdate = true;
@@ -701,11 +701,13 @@ export function animateVehicle(root, state, dt = 0) {
   const steer = THREE.MathUtils.clamp(state.steer ?? 0, -1, 1);
   const damage = 1 - THREE.MathUtils.clamp(state.health ?? 1, 0, 1);
   const raise = THREE.MathUtils.clamp(state.tool ?? 0, 0, 1);
-  const travel = speed * dt;
+  const travel = speed * dt, spin = state.spin ?? 0;
   const car = kind === 'car';
-  if (tracks && travel) {
-    rig.left = (rig.left + travel * (1 - 0.69 * steer)) % beltLength;
-    rig.right = (rig.right + travel * (1 + 0.69 * steer)) % beltLength;
+  // Track speeds follow the host's actual yaw rate, including pivot turns
+  // at rest where the belts are moving in opposite directions.
+  if (tracks && (travel || spin)) {
+    rig.left = (rig.left + travel - trackX * spin * dt) % beltLength;
+    rig.right = (rig.right + travel + trackX * spin * dt) % beltLength;
     moveTrack(tracks, -1, rig.left);
     moveTrack(tracks, 1, rig.right);
   }
@@ -713,7 +715,8 @@ export function animateVehicle(root, state, dt = 0) {
     // The loader steers at the rear, the car at the front.
     const front = wheel.position.z < 0;
     wheel.rotation.y = front === car ? steer * (car ? 0.419 : -0.282) : 0;
-    wheel.rotation.x = (wheel.rotation.x - travel / wheel.position.y) % (2 * PI);
+    const distance = !front && state.locked ? 0 : travel + wheel.position.x * spin * dt;
+    wheel.rotation.x = (wheel.rotation.x - distance / wheel.position.y) % (2 * PI);
   }
   if (rig.spec) lift(rig, raise);
   rig.bodywork.update(dt);
@@ -729,7 +732,8 @@ export function animateVehicle(root, state, dt = 0) {
   const load = THREE.MathUtils.clamp(speed - rig.speed, -3, 3);
   rig.speed = THREE.MathUtils.damp(rig.speed, speed, 6, dt);
   rig.pitch = THREE.MathUtils.damp(rig.pitch, load * (car ? 0.009 : 0.003), 11, dt);
-  rig.roll = THREE.MathUtils.damp(rig.roll, -steer * moving * (car ? 0.047 : 0.015), 8, dt);
+  const cornering = THREE.MathUtils.clamp(speed * spin / (car ? 20 : 13), -1.25, 1.25);
+  rig.roll = THREE.MathUtils.damp(rig.roll, -cornering * (car ? 0.047 : 0.015), 8, dt);
   chassis.position.y = moving * vibration * (car ? 0.011 : 0.006) - (car ? damage * 0.038 : 0);
   chassis.rotation.x = rig.pitch + moving * vibration * 0.002;
   chassis.rotation.z = rig.roll - damage * (car ? 0.021 : 0.006);

@@ -134,6 +134,20 @@ export class Rubble {
     }
   }
 
+  blast(wave) {
+    for (const { body } of this.pieces) {
+      const speed = Math.min(13, 28 / Math.sqrt(body.mass));
+      const kick = wave.fragment(body.position, speed);
+      if (!kick) continue;
+      // Apply below centre so boards roll and slabs tip. Limit the lever arm
+      // on long, thin shards that have very little inertia about one axis.
+      const impulse = new Vec3(...kick);
+      impulse.scale(body.mass, impulse);
+      body.wakeUp();
+      body.applyImpulse(impulse, new Vec3(0, -Math.min(0.12, body.boundingRadius * 0.12), 0));
+    }
+  }
+
   update(dt) {
     if (!this.pieces.length || dt <= 0) return;
     this.refresh -= dt;

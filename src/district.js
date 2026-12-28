@@ -9,6 +9,7 @@ import { footprint } from './driving.js';
 import { Crumple } from './crumple.js';
 import { breachEdges, damagedSurface } from './fracture.js';
 import { Rubble } from './rubble.js';
+import { TireMarks } from './tire-marks.js';
 import { propBox } from './demolition.js';
 
 const names = { car: 'Hatchback', dozer: 'Bulldozer', loader: 'Wheel loader' };
@@ -27,6 +28,7 @@ export class District {
     this.sheets = new Set();
     this.crumple = new Crumple(game.world);
     this.rubble = new Rubble(game.scene, game.world.colliders);
+    this.marks = new TireMarks(game.scene);
     this.breakaway = new Breakaway(game.scene, game.world.colliders);
     this.extra = [];
     game.fx.colliders = game.world.colliders;
@@ -36,6 +38,7 @@ export class District {
 
   reset({ broken = [], dents = [], scars = [], district } = {}) {
     this.rubble.clear();
+    this.marks.clear();
     for (const id of this.surfaces.keys()) this.surface(id, null);
     for (const [id, hits] of scars) this.surface(id, hits);
     this.dents = new Map(dents);
@@ -296,6 +299,7 @@ export class District {
         me.pitch = 0;
       }
     }
+    this.marks.update(this.vehicles, dt);
   }
 
   camera(cam, rayBox) {

@@ -1,4 +1,5 @@
 import { PROPS, WEAPONS } from './config.js';
+import { Pressure } from './pressure.js';
 import { clearSegment } from './survival.js';
 
 const REBUILD = 120;
@@ -176,31 +177,73 @@ export class Demolition {
     }
   }
 
-  area(origin, radius, power, attacker, fire = false) {
-    const { world, props } = this.host;
-    const falloff = b => Math.max(0, 1 - distance(origin, b) / radius);
-    for (const part of this.parts) {
-      if (this.broken.has(part.id)) continue;
-      const strength = falloff(part);
-      if (!strength || (fire && part.kind !== 'wood')) continue;
-      this.hit({ partId: part.id }, power * strength, attacker, origin);
+  pressure(origin, radius, source) {
+    // A chain reaction can start before the next district snapshot. Sample
+    // the host's current fleet and ignore holes made by earlier detonations.
+    const { world, props, driving, fuel } = this.host;
+    const cover = world.colliders.filter(c => !this.broken.has(c.partId) &&
+      !c.vehicleId && (!c.tankId || fuel.tanks.has(c.tankId)) &&
+      (!c.propId || props.get(c.propId)?.state === 'rest'));
+    for (const v of driving.vehicles.values()) {
+      cover.push({ vehicleId: v.id, x: v.x, z: v.z, y: v.height / 2,
+        hx: v.ax, hz: v.az, hy: v.height / 2, hull: v });
     }
-    const vehicles = new Set();
-    for (const c of world.colliders.slice()) {
-      if (!c.vehicleId && (!c.tankId || fire)) continue;
-      const strength = falloff(c);
-      if (!strength || (c.vehicleId && vehicles.has(c.vehicleId))) continue;
-      if (c.vehicleId) vehicles.add(c.vehicleId);
-      this.hit(c, power * strength * 0.55, attacker, origin);
+    return new Pressure(origin, radius, cover, source);
+  }
+
+  area(wave, power, attacker, fire = false) {
+    const { origin, radius } = wave;
+    const { props, driving } = this.host;
+    // Counters and windows can have a ledge and a base with the same ID.
+    // Use their strongest exposed face once, including any receded hull.
+    const hits = new Map();
+    for (const box of wave.cover) {
+      const part = this.parts[box.partId];
+      if (!part || (fire && part.kind !== 'wood')) continue;
+      const impact = wave.surface(box);
+      if (impact && impact.strength > (hits.get(part.id)?.strength || 0)) {
+        hits.set(part.id, { ...impact, box });
+      }
+    }
+    for (const { point, strength, box } of hits.values()) {
+      const kick = fire ? undefined : wave.kick([box.x, box.y, box.z], 12 * strength, 0.12);
+      this.hit(box, power * strength, attacker, origin, kick, point);
     }
     for (const p of props.values()) {
       if (p.state !== 'rest' && p.state !== 'fly') continue;
-      const box = propBox(p), strength = falloff(box);
-      if (!strength) continue;
-      if (this.hit(box, power * strength ** 2, attacker, origin) || fire || p.state !== 'rest') continue;
-      const dx = p.x - origin[0], dz = p.z - origin[2];
-      const impulse = strength * (PROPS[p.type].heavy ? 9 : 18) / Math.max(0.4, Math.hypot(dx, dz));
-      this.host.launch(p, attacker?.id, [p.x, p.y, p.z], [dx * impulse, 2 + strength * 6, dz * impulse], 4 + strength * 12, false);
+      const box = propBox(p);
+      if (distance(origin, box) >= radius) continue;
+      const impact = wave.surface(box);
+      if (!impact) continue;
+      const { strength } = impact;
+      const pos = [p.x, p.y, p.z];
+      const kick = fire ? undefined : wave.kick(pos, strength * (PROPS[p.type].heavy ? 9 : 18), 0.5);
+      if (this.hit(box, power * strength ** 2, attacker, origin, kick) || fire) continue;
+      const velocity = [p.vx, p.vy, p.vz].map((v, i) => v + kick[i]);
+      const spin = Math.min(32, p.spin + strength * 12);
+      const harmful = p.state === 'fly' && !!p.thrownBy && !p.hitDone;
+      this.host.launch(p, harmful ? p.thrownBy : attacker?.id, pos, velocity, spin, harmful);
+    }
+    for (const box of wave.cover) {
+      if (!box.vehicleId && (!box.tankId || fire)) continue;
+      const impact = wave.surface(box);
+      if (!impact) continue;
+      const { strength, point } = impact;
+      const v = box.hull;
+      if (!fire && v?.health) {
+        // Transfer pressure to the nearest point on the chassis. Spread
+        // the load across the panel to limit the lever arm on corner hits.
+        const dx = point[0] - origin[0], dz = point[2] - origin[2];
+        const length = Math.hypot(dx, dz);
+        if (length > 0.001) {
+          const impulse = power * 0.05 * strength;
+          if (!v.driver && !v.owner) v.owner = attacker?.id ?? null;
+          driving.impulse(v, impulse * dx / length, impulse * dz / length,
+            { x: v.x + 0.55 * (point[0] - v.x), z: v.z + 0.55 * (point[2] - v.z) });
+          driving.dent(v, dx / length, dz / length, impulse / v.mass);
+        }
+      }
+      this.hit(box, power * strength * 0.55, attacker, origin);
     }
   }
 

@@ -1,3 +1,5 @@
+import { firstContact } from './contacts.js';
+
 // Shared rules and deterministic loot placement. Gameplay decisions run on Host.
 export const SUPPLIES = {
   vest1: { name: 'Patrol vest', label: 'VEST · LV 1', category: 'armor', color: 0x779080, tier: 1, durability: 100, reduction: 0.3, respawn: 45 },
@@ -46,7 +48,12 @@ export function freshVitals() { return { armor: null, helmet: null, boost: 0, ba
 const slabs = [['x', 'hx', 0], ['y', 'hy', 1], ['z', 'hz', 2]];
 
 // Return the first contact along the segment, including thin glass panels.
-function entryFraction(a, b, c, margin, tolerance = 0) {
+export function entryFraction(a, b, c, margin, tolerance = 0) {
+  if (c.hull) {
+    const { cos, sin, hx, hz } = c.hull;
+    const local = ([x, y, z]) => [(x - c.x) * cos - (z - c.z) * sin, y, (x - c.x) * sin + (z - c.z) * cos];
+    return entryFraction(local(a), local(b), { x: 0, y: c.y, z: 0, hx, hy: c.hy, hz }, margin, tolerance);
+  }
   let near = 0, far = 1;
   for (const [axis, half, i] of slabs) {
     const d = b[i] - a[i], lo = c[axis] - c[half] - margin, hi = c[axis] + c[half] + margin;
@@ -69,49 +76,40 @@ export function clearSegment(a, b, colliders, margin = 0) {
   return true;
 }
 
-function stepBottle(g, dt, colliders, bounds, radius) {
-  const from = [g.x, g.y, g.z];
-  const to = [g.x + g.vx * dt, g.y + g.vy * dt, g.z + g.vz * dt];
-  let impact = Infinity;
-  for (const c of colliders) impact = Math.min(impact, entryFraction(from, to, c, radius));
-  for (const [i, min, max] of [[0, bounds.minX, bounds.maxX], [1, 0, Infinity], [2, bounds.minZ, bounds.maxZ]]) {
-    if (to[i] > min + radius && to[i] < max - radius) continue;
-    const limit = to[i] <= min + radius ? min + radius : max - radius;
-    const delta = to[i] - from[i];
-    impact = Math.min(impact, delta ? Math.max(0, (limit - from[i]) / delta) : 0);
-  }
-  const fraction = Math.min(1, impact);
-  g.x += g.vx * dt * fraction;
-  g.y += g.vy * dt * fraction;
-  g.z += g.vz * dt * fraction;
-  if (impact <= 1) g.remaining = 0;
-}
+const canister = { x: 0.09, y: 0.09, z: 0.09 };
+const bounce = { glass: 0.24, wood: 0.31, concrete: 0.42, metal: 0.56, prop: 0.25 };
 
 export function stepGrenade(g, dt, colliders, bounds) {
-  const radius = 0.09;
-  const shatters = g.kind === 'molotov';
-  // The host can run several substeps before resolving the detonation.
-  if (shatters && g.remaining <= 0) return;
+  if (dt <= 0 || g.remaining <= 0) return;
   g.vy -= 16 * dt;
-  if (shatters) return stepBottle(g, dt, colliders, bounds, radius);
-  for (const [axis, velocity, half] of [['x', 'vx', 'hx'], ['z', 'vz', 'hz'], ['y', 'vy', 'hy']]) {
-    const previous = g[axis];
-    g[axis] += g[velocity] * dt;
-    for (const c of colliders) {
-      if (Math.abs(g.x - c.x) >= c.hx + radius || Math.abs(g.y - c.y) >= c.hy + radius || Math.abs(g.z - c.z) >= c.hz + radius) continue;
-      const side = Math.sign(previous - c[axis]) || -Math.sign(g[velocity]) || 1;
-      g[axis] = c[axis] + side * (c[half] + radius + 0.001);
-      g[velocity] *= -0.43;
-      if (axis === 'y' && side > 0) { g.vx *= 0.78; g.vz *= 0.78; if (Math.abs(g.vy) < 0.75) g.vy = 0; }
-    }
-  }
-  if (g.y < radius) {
-    g.y = radius; g.vy = Math.abs(g.vy) > 0.75 ? Math.abs(g.vy) * 0.4 : 0;
-    const friction = Math.pow(0.055, dt); g.vx *= friction; g.vz *= friction;
-  }
-  for (const [axis, v, min, max] of [['x', 'vx', bounds.minX, bounds.maxX], ['z', 'vz', bounds.minZ, bounds.maxZ]]) {
-    if (g[axis] < min + radius || g[axis] > max - radius) {
-      g[axis] = Math.max(min + radius, Math.min(max - radius, g[axis])); g[v] *= -0.43;
-    }
+  let remaining = dt;
+  // Spend unused flight time on the outgoing trajectory. A canister can
+  // hit the floor and bank off a thin piece of cover in the same step.
+  for (let i = 0; i < 4 && remaining > 0; i++) {
+    const hit = firstContact(g, canister, remaining, colliders, bounds, false);
+    const travel = hit ? hit.t : remaining;
+    g.x += g.vx * travel; g.y += g.vy * travel; g.z += g.vz * travel;
+    if (!hit) break;
+    const { axis, side, box, normal } = hit;
+    if (normal) {
+      g.x += hit.depth * normal.x;
+      g.z += hit.depth * normal.z;
+    } else g[axis] = hit.position;
+    if (g.kind === 'molotov') { g.remaining = 0; return; }
+    remaining -= travel;
+    const nx = normal ? normal.x : axis === 'x' ? side : 0;
+    const ny = axis === 'y' ? side : 0;
+    const nz = normal ? normal.z : axis === 'z' ? side : 0;
+    const closing = -(g.vx * nx + g.vy * ny + g.vz * nz);
+    if (closing <= 0) continue;
+    const material = box?.glass ? 'glass' : box?.vehicleId ? 'metal' : box?.propId ? 'prop' : box?.kind;
+    const e = bounce[material] ?? bounce.concrete;
+    const rebound = ny > 0 && closing < 1.25 ? 0 : closing * e;
+    const tx = g.vx + nx * closing, ty = g.vy + ny * closing, tz = g.vz + nz * closing;
+    const friction = material === 'metal' ? 0.13 : 0.22;
+    const drag = Math.max(0, 1 - friction * closing / Math.max(0.001, Math.hypot(tx, ty, tz)));
+    g.vx = tx * drag + nx * rebound;
+    g.vy = ty * drag + ny * rebound;
+    g.vz = tz * drag + nz * rebound;
   }
 }
