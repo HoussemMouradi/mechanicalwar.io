@@ -964,7 +964,7 @@ export function buildWorld(scene, quality) {
     }
     colliders.push(...extra);
   }
-  return { root, parts, setBroken, colliders, radar, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
+  return { root, parts, setBroken, colliders, radar, wildlife: true, gunSpots, propSpots, bounds: BOUNDS, spawns: SPAWNS, lights, syncFurniture };
 }
 
 // yaw -PI/2 faces +x (towards the enemy), +PI/2 faces -x.

@@ -8,6 +8,19 @@ The fight now extends through the office gates into a 152 × 112 m industrial ya
 
 Shoot, ram or blast through cover. Blast pressure breaks furniture nearby and throws loose items farther out. Press **M** to throw a Molotov. Red radar squares mark fuel cylinders: leave room for the secondary blast. Broken structures and furniture return after 120 seconds of match simulation; occupied locations wait until clear. The ground and perimeter remain solid. The host runs damage, vehicle movement, fire and repairs; fragments and character breakup are local visuals.
 
+### Raptors in the yard
+
+![A crested raptor beside the freight containers outside the office](docs/yard-raptors.jpg)
+
+*Staged in the game on High with the HUD hidden.*
+
+Six raptors patrol the yard in solo practice, online and on LAN. Both departments are fair game. Amber arrows on the radar show which way they face. A ring means one has picked a target. Aim at a raptor to see its health.
+
+- Gunfire and blasts outside draw nearby raptors. Break line of sight and move away from your last known position.
+- Watch the jaw and listen for a snarl. Step sideways as it lunges or duck back inside the office. A committed bite can miss.
+- Aim for the head, throw a chair, set a fire or ram one at speed. A stopped vehicle can take bite damage.
+- A raptor kill appears in the feed. A death to a raptor counts as a death. Neither awards team points. Downed raptors return after 30 seconds if a safe spot is available.
+
 ### Driving, blasts and movement
 
 ![An RPG shatters a concrete barricade and spins a hatchback into the road](docs/blast-physics.jpg)
@@ -84,7 +97,7 @@ AK-47 pickups remain.
 ### Checking multiplayer
 
 Refresh all tabs after an update. With two people in the same public match the
-badges below the radar read **V9 · HOST · 2/16** and **V9 · ONLINE · 2/16**.
+badges below the radar read **V11 · HOST · 2/16** and **V11 · ONLINE · 2/16**.
 Press **Tab** to check both callsigns. **OFFLINE · SOLO** means local practice.
 If the connection fails, choose **Retry** to try again or **Practice alone**
 to play solo. A guest only shows ONLINE after receiving the host's match state.
@@ -192,7 +205,7 @@ The office keeps its AUTO vs DJB team-deathmatch format. Both spawn areas have b
 
 Armor loses durability by the damage it absorbs; knives bypass armor. First aid and bandages cannot heal above 75 HP. Boost heals 1 HP per second, rising to 1.5 HP per second above 60 boost. Carry limits: 8 bandages, 3 first-aid kits, 4 energy drinks, 3 frags and 3 smoke grenades. Moving more than 0.6 m from the use position, taking damage, firing or throwing cancels medical/boost use without consuming the item. **H** prefers first aid when available. **G** remains weapon/prop drop.
 
-The v10 room synchronizes demolition, driving, fires, throw orientation and blast impulses. Everyone joining a match should refresh to the same build. Host migration resets destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
+The v11 room synchronizes raptor encounters, demolition, driving, fires, throw orientation and blast impulses. Everyone joining a match should refresh to the same build. Host migration resets the pack, destruction, vehicles, fire, survival items, cars in flight and the 206 Plus to a fresh match state.
 
 ## Character and office graphics
 
@@ -230,6 +243,17 @@ instanced rendering and simpler models in the distance. Contact shadows move wit
 The lobby uses two local images rendered from these assets. `assets/office.jpg`
 shows the map and `assets/portraits.webp` contains the six neutral portraits in
 character order, three across and two down. The large model is rendered live.
+
+### Creature art and sound
+
+The raptor mesh, skeleton and animations are original. The raptors use four [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) assets from OpenGameArt.
+
+- [Reptile Skin](https://opengameart.org/content/reptile-skin) by RooMan93, a seamless bearded dragon photograph converted to WebP.
+- [Small Dino Raspy Calls](https://opengameart.org/content/small-dino-raspy-calls) by CaveboyTup.
+- [CC0 Deep Monster Roar](https://opengameart.org/content/cc0-deep-monster-roar) by trazzz123.
+- [Monster Sound Effects Pack](https://opengameart.org/content/monster-sound-effects-pack) by Ogrebane.
+
+The alert, bite wind-up and death calls mix trimmed, pitch-shifted and equalized samples from these sound effects, normalized and encoded as mono MP3s.
 
 ## Rendering settings
 
@@ -288,7 +312,8 @@ The game loads Three.js 0.160 and [cannon-es 0.20.0](https://github.com/pmndrs/c
 - `src/characters.js` and `src/heads.js` build the character rigs, clothing and faces.
 - `src/props.js` builds and instances throwable props. `src/prop-physics.js` simulates tumbling and settling. `src/contacts.js` sweeps both props and grenades against the map and oriented vehicle hulls.
 - `src/graphics.js` owns the office reflection stage, quality-scaled AO and render pixel budgets.
-- `src/fx.js` and `src/audio.js` provide the effects and procedural WebAudio sound.
+- `src/hunters.js` runs patrols, navigation and bites on the host. `src/wildlife.js` interpolates animal poses and uses the same aiming volumes as the host. `src/raptor.js` builds and animates each skinned mesh.
+- `src/fx.js` and `src/audio.js` provide effects, synthesized sound and positional creature calls.
 - `src/survival.js` defines supply balance, spawn locations, grenade physics and cover intersection. `src/supplies.js` builds loot models and bounded tactical smoke.
 - `src/hud.js` draws the CS-style HUD: radar, kill feed, scoreboard and damage indicators.
 - `src/config.js` holds teams, characters, weapons, props, quality presets and saved settings.
@@ -307,7 +332,7 @@ npm start
 `npm test` runs module syntax checks, host-authority tests and Playwright gameplay tests against a mocked PeerJS broker and a real loopback LAN server in separate browser contexts. Coverage includes existing movement/props/multiplayer, armor, healing/boost, grenade physics and cover, smoke lifetime, late joins and the 206 Plus pickup, flight, impacts and restocking. Animation tests check both wrists throughout the RPG reload, cancellation and recoil recovery at different frame rates. Pickup tests cover quick taps, charging, drops near walls, equipment falling from desks and another player joining mid-throw. Browser tests use pinned local copies of Three.js and cannon-es, so CDN outages do not affect the results. Production still uses the static import map. Graphics regressions additionally cover all
 four presets, high-DPI resize, scope/FOV projection, smoke/transparency preservation,
 mobile controls, material-map caching, and render budgets. The pull-request workflow
-runs assets/authority, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera
+runs assets/authority, physics, wildlife, gameplay and graphics in parallel and retains `game-test-results-*` for seven days, including matched-camera
 before/after office and kitchen screenshots when a PR base commit is available.
 Screenshots are review evidence, not pixel-perfect golden-image assertions.
 Gameplay tests retain real input/network/HUD checks but skip repeated GPU draws after

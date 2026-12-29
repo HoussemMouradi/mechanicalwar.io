@@ -17,6 +17,8 @@ jobs:
             files: tests/asset-cache.spec.js tests/graphics-budget.spec.js tests/smoke-budget.spec.js tests/survival-host.spec.js
           - suite: physics
             files: tests/movement-physics.spec.js tests/vehicle-physics.spec.js tests/prop-physics.spec.js tests/impact.spec.js
+          - suite: wildlife
+            files: tests/hunters.spec.js tests/wildlife.spec.js tests/raptor.spec.js
           - suite: gameplay
             files: tests/game.spec.js tests/tactical.spec.js
           - suite: graphics

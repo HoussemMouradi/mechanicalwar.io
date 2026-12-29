@@ -1,4 +1,5 @@
 import { CROUCH_H, STAND_H, RUN_SPEED, overlap, stepPlayer } from './movement.js';
+import { RaptorPack } from './wildlife.js';
 import { District } from './district.js';
 import { Pressure } from './pressure.js';
 import { propBox } from './demolition.js';
@@ -8,7 +9,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
-  MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAM_LIMIT, TEAMS, WEAPONS, PROPS, QUALITY, charById,
+  VERSION, MAX_HP, RESPAWN_DELAY, SCORE_TO_WIN, TEAM_LIMIT, TEAMS, WEAPONS, PROPS, QUALITY, charById,
 } from './config.js';
 import { recoilImpulse, recoilFrame, exchange, reloadPose, latchPose, remotePose, actionPose } from './motion.js';
 import { distantPickup, planeGeo } from './geometry.js';
@@ -91,6 +92,7 @@ export class Game {
     this.fx = new Effects(this.scene);
     this.district = new District(this);
     this.smokeEffects = new SmokeEffects(this.scene);
+    this.pack = new RaptorPack(this);
     audio.setVolume(this.settings.volume);
     this.bindInput();
     this.buildViewmodel();
@@ -225,7 +227,7 @@ export class Game {
     if (this.role === 'offline') return this.hud.netBadge('OFFLINE · SOLO');
     if (!this.ready) return this.hud.netBadge('CONNECTING');
     const role = this.role === 'client' ? 'ONLINE' : this.discoverable ? 'HOST' : 'RECONNECTING';
-    const room = this.net.lan ? 'LAN' : 'V9';
+    const room = this.net.lan ? 'LAN' : VERSION.split('-').at(-1).toUpperCase();
     this.hud.netBadge(room + ' · ' + role + ' · ' + (1 + this.remotes.size) + '/' + (2 * TEAM_LIMIT));
   }
 
@@ -297,6 +299,7 @@ export class Game {
     this.propInstances.reset();
     this.props.clear();
     this.district.reset();
+    this.pack.sync([], true);
     this.me.prop = null;
     if (this.me.slot === 'prop') this.equip('secondary', true);
     this.clearSupplies();
@@ -715,6 +718,12 @@ export class Game {
         best = { p, t, head, legs: !head && hy < p.ry + (p.crouch ? 0.45 : 0.75) };
       }
     }
+    for (const p of this.pack.animals.values()) {
+      for (const box of p.boxes) {
+        const hit = rayBox(o, d, box, maxD);
+        if (hit && (!best || hit.t < best.t)) best = { p, t: hit.t, head: box.head, legs: false };
+      }
+    }
     return best;
   }
 
@@ -756,7 +765,7 @@ export class Game {
         if (target) {
           end = origin.clone().addScaledVector(dir, target.t);
           const dmg = w.dmg * (target.head ? w.headMult : target.legs ? 0.75 : 1);
-          const h = hits.get(target.p.id) || { dmg: 0, head: false };
+          const h = hits.get(target.p.id) || { dmg: 0, head: false, hunter: target.p.hunter };
           h.dmg += dmg; h.head = h.head || target.head;
           hits.set(target.p.id, h);
           this.fx.impact(end, dir, 'flesh');
@@ -770,7 +779,8 @@ export class Game {
       }
     }
     for (const [id, h] of hits) {
-      this.request({ type: 'hit', t: id, w: type, dmg: Math.round(h.dmg), head: h.head });
+      // Dinosaur contacts are resolved by the host from the fire segment.
+      if (!h.hunter) this.request({ type: 'hit', t: id, w: type, dmg: Math.round(h.dmg), head: h.head });
       this.hud.hitmarker(h.head);
       audio.hit(h.head);
     }
@@ -819,7 +829,7 @@ export class Game {
     if (t) {
       const behind = Math.cos(t.p.ryaw - this.me.yaw) > 0.6;
       const dmg = behind ? MAX_HP * 1.2 : w.dmg * (t.head ? w.headMult : 1);
-      this.request({ type: 'hit', t: t.p.id, w: 'knife', dmg: Math.round(dmg), head: t.head, back: behind });
+      if (!t.p.hunter) this.request({ type: 'hit', t: t.p.id, w: 'knife', dmg: Math.round(dmg), head: t.head, back: behind });
       this.hud.hitmarker(t.head);
       audio.hit(t.head);
       this.fx.impact(o.clone().addScaledVector(d, t.t), d, 'flesh');
@@ -1153,6 +1163,7 @@ export class Game {
         this.syncCars(msg.cars || []);
         this.syncProps(msg.props);
         this.district.reset(msg);
+        this.pack.sync(msg.hunters || [], true);
         this.score = msg.score;
         const y = msg.you;
         m.pos.set(y.x, y.y || 0, y.z);
@@ -1190,6 +1201,7 @@ export class Game {
         break;
       }
       case 'snap':
+        if (msg.hunters) this.pack.sync(msg.hunters);
         for (const state of msg.v || []) {
           if (state.id === m.id) this.applyVitals(state);
           else { const r = this.remotes.get(state.id); if (r) Object.assign(r, { armor: state.armor, helmet: state.helmet, boost: state.boost }); }
@@ -1287,11 +1299,17 @@ export class Game {
         }
         break;
       }
+      case 'hunt': {
+        const mine = msg.by === m.id, killer = mine ? m : this.remotes.get(msg.by);
+        if (killer) this.hud.killfeed(killer, { name: 'Raptor', team: 0 }, 'hunt', msg.head, mine);
+        if (mine) this.hud.hitmarker(msg.head, true);
+        break;
+      }
       case 'kill': {
         this.score = msg.score;
         const nameOf = id => (id === m.id ? m : this.remotes.get(id));
         for (const [id, [k, d]] of Object.entries(msg.kd)) { const p = nameOf(id); if (p) { p.kills = k; p.deaths = d; } }
-        const victim = nameOf(msg.v), killer = nameOf(msg.k);
+        const victim = nameOf(msg.v), killer = msg.wild ? { name: 'Raptor', team: 0 } : nameOf(msg.k);
         if (victim && msg.blast) this.district.breakup(victim, msg.blast);
         if (victim) this.hud.killfeed(msg.k === msg.v ? null : killer, victim, msg.w, msg.head, msg.k === m.id || msg.v === m.id);
         if (msg.v === m.id) this.die(killer, msg.w, msg.head);
@@ -1419,6 +1437,7 @@ export class Game {
           if (msg.guns) this.syncGuns(msg.guns);
           if (msg.props) this.syncProps(msg.props);
           this.district.reset(msg);
+          this.pack.sync(msg.hunters || [], true);
           this.syncSupplies(msg.supplies || []);
           this.syncGrenades(msg.grenades || []);
           this.hud.banner('<b>NEW MATCH</b><small>Back to work.</small>', 2500);
@@ -1465,7 +1484,7 @@ export class Game {
     this.hud.charge(0);
     const self = !killer || killer === m;
     this.hud.death({
-      killer: self ? 'yourself' : killer.name, color: self ? '#fff' : TEAMS[killer.team].color,
+      killer: self ? 'yourself' : killer.name, color: self ? '#fff' : TEAMS[killer.team]?.color ?? '#ffb448',
       weapon: weaponLabel(weapon), head,
     });
     this.respawnSent = 0;
@@ -1760,7 +1779,7 @@ export class Game {
     const alive = { 1: m.team === 1 && m.alive ? 1 : 0, 2: m.team === 2 && m.alive ? 1 : 0 };
     for (const r of this.remotes.values()) if (r.alive) alive[r.team]++;
     this.hud.score(this.score, alive);
-    this.hud.radar(m, this.remotes, t);
+    this.hud.radar(m, this.remotes, t, this.pack.animals);
     this.hud.labels(this.camera, m, this.remotes, t);
     this.hud.scoreboard(!!this.showBoard, m, this.remotes, this.score);
     const remaining = m.using ? Math.max(0, m.using.remaining - (t - (this.vitalsAt || t)) / 1000) : 0;
@@ -1788,7 +1807,8 @@ export class Game {
       const o = this.camera.position, d = this.forward();
       const wall = this.castWorld(o, d, 60);
       const hit = this.castPlayers(o, d, wall.dist);
-      this.hud.enemyName(hit && !hit.p.smokeHidden ? hit.p.name : '');
+      const target = hit && !hit.p.smokeHidden ? hit.p : null;
+      this.hud.enemyName(target?.name, target?.hunter ? target : null);
     } else this.hud.enemyName('');
 
     if (!m.alive) {
@@ -1816,6 +1836,7 @@ export class Game {
     this.district.update(dt, Math.min(0.25, elapsed));
     this.updateCamera(dt);
     this.updateSupplies(dt, t);
+    this.pack.update(dt);
     this.updateViewmodel(dt);
     this.fx.update(dt);
     for (const g of this.guns.values()) if (g.mesh.visible) {
@@ -1858,6 +1879,7 @@ export class Game {
     clearInterval(this.tickTimer);
     this.touch?.dispose();
     this.district?.reset();
+    this.pack?.dispose();
     this.propInstances?.reset();
     this.clearSupplies();
     document.exitPointerLock?.();

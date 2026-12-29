@@ -1,9 +1,10 @@
 import { Demolition, fleetSpots, tankSpots, propBox } from './demolition.js';
 import { Driving } from './driving.js';
+import { Hunters, hunterBoxes } from './hunters.js';
 import { Fuel } from './fuel.js';
 import { MAX_HP, TEAM_LIMIT, SCORE_TO_WIN, RESPAWN_DELAY, WEAPONS, PROPS, TEAMS, CHARACTERS } from './config.js';
 import { stepProp } from './prop-physics.js';
-import { SUPPLIES, SUPPLY_SPOTS, GRENADE, freshVitals, clearSegment, stepGrenade } from './survival.js';
+import { SUPPLIES, SUPPLY_SPOTS, GRENADE, freshVitals, clearSegment, entryFraction, stepGrenade } from './survival.js';
 
 const PICK_RANGE = 2.8;
 const JOIN_GRACE_MS = 45000, IDLE_TIMEOUT_MS = 10000;
@@ -54,6 +55,8 @@ export class Host {
     this.driving = new Driving(this, fleetSpots);
     this.fuel = new Fuel(this, tankSpots);
     this.demolition = new Demolition(this);
+    this.hunters = new Hunters(this);
+    this.hunterHistory = [];
     this.lastDistrict = null;
   }
 
@@ -62,7 +65,7 @@ export class Host {
   }
 
   mapState() {
-    return { district: this.district(), broken: [...this.demolition.broken.keys()],
+    return { district: this.district(), hunters: this.hunters.list(), broken: [...this.demolition.broken.keys()],
       dents: [...this.demolition.dents], scars: [...this.demolition.scars] };
   }
 
@@ -134,6 +137,7 @@ export class Host {
       const kick = wave.kick(pos, 17 * (1 - range / radius) * wave.transmission(pos), 0.48);
       g.vx += kick[0]; g.vy += kick[1]; g.vz += kick[2];
     }
+    this.hunters.blast(wave, power, attacker);
     this.demolition.area(wave, power, attacker);
   }
 
@@ -242,6 +246,7 @@ export class Host {
         const vector = a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
         if (!vector(m.o) || !Array.isArray(m.e) || !m.e.length || m.e.length > (w.pellets || 1) || !m.e.every(vector)) return;
         if (w.rocket && !this.launchRocket(p, m)) return;
+        if (w.rocket) this.hunters.noise(p.x, p.z);
         this.demolition.shoot(p, m);
         this.game.net.broadcast({ ...m, by: from }, from);
         if (from !== this.game.me.id) this.game.apply({ ...m, by: from });
@@ -424,6 +429,41 @@ export class Host {
     if (changed) this.emit({ type: 'grenades', list: this.grenadeList() });
   }
 
+  // Resolve the first anatomical contact from host-owned poses. Retain two
+  // earlier 20 Hz poses for moving targets, but only accept a past hit when
+  // the client's tracer actually ended there. Current cover always wins.
+  traceHunter(start, end, padding, history = false) {
+    let first = Infinity, target;
+    const check = (animal, past) => {
+      if (!animal.hp) return;
+      for (const box of hunterBoxes(animal)) {
+        if (past && (Math.abs(end[0] - box.x) > box.hx + padding ||
+          Math.abs(end[1] - box.y) > box.hy + padding || Math.abs(end[2] - box.z) > box.hz + padding)) continue;
+        const t = entryFraction(start, end, box, padding);
+        if (t < first) { target = box; first = t; }
+      }
+    };
+    for (const animal of this.hunters.animals.values()) check(animal, false);
+    if (!target && history) {
+      const time = now();
+      for (const pose of this.hunterHistory) {
+        if (time - pose.time > 160) continue;
+        for (const animal of pose.list) if (this.hunters.animals.get(animal.id)?.hp > 0) check(animal, true);
+        if (target) break;
+      }
+    }
+    if (!target) return null;
+    return { box: target, point: start.map((v, i) => v + (end[i] - v) * first) };
+  }
+
+  shootHunter(p, w, start, end, cover) {
+    const hit = this.traceHunter(start, end, 0.065, true);
+    if (!hit || !clearSegment(start, hit.point, cover)) return false;
+    const { hunterId, head } = hit.box;
+    this.hunters.hit(hunterId, w.dmg * (head ? w.headMult : 1), p, head);
+    return true;
+  }
+
   onHit(s, m) {
     const t = this.players.get(m.t);
     if (!t || !s.alive || !t.alive || t.team === s.team || this.phase !== 'live') return;
@@ -492,6 +532,7 @@ export class Host {
     const point = d => shot.origin.map((v, i) => v + d * shot.dir[i]);
     const start = point(shot.distance);
     const volume = this.world.colliders.slice();
+    for (const animal of this.hunters.animals.values()) if (animal.hp > 0) volume.push(...hunterBoxes(animal));
     for (const p of this.props.values()) if (p.state === 'rest' && !PROPS[p.type].solid) volume.push(propBox(p));
     for (const t of this.players.values()) {
       if (!t.alive || t.team === shot.owner.team) continue;
@@ -555,14 +596,16 @@ export class Host {
     this.sendVitals(t);
     t.diedAt = now();
     t.deaths++;
-    if (t.id !== s.id) { s.kills++; this.score[s.team]++; }
+    // Wildlife can kill a player directly or via a vehicle wreck. It is
+    // never a participant in the team race or the player scoreboard.
+    const wild = s.team === 0;
+    if (!wild && t.id !== s.id) { s.kills++; this.score[s.team]++; }
     this.dropPrimary(t, t.pa, t.pr);
     this.releaseProp(t);
-    this.emit({
-      type: 'kill', blast, v: t.id, k: s.id, w: weapon, head, score: this.score,
-      kd: { [t.id]: [t.kills, t.deaths], [s.id]: [s.kills, s.deaths] },
-    });
-    if (this.score[s.team] >= SCORE_TO_WIN && this.phase === 'live') {
+    const kd = { [t.id]: [t.kills, t.deaths] };
+    if (!wild) kd[s.id] = [s.kills, s.deaths];
+    this.emit({ type: 'kill', blast, wild, v: t.id, k: s.id, w: weapon, head, score: this.score, kd });
+    if (!wild && this.score[s.team] >= SCORE_TO_WIN && this.phase === 'live') {
       this.phase = 'end';
       this.phaseAt = now();
       this.emit({ type: 'match', phase: 'end', winner: s.team, score: this.score });
@@ -714,7 +757,19 @@ export class Host {
       if (p.state !== 'fly') continue;
       let rested = false;
       for (let i = 0; i < steps && !rested; i++) {
+        const throwing = p.thrownBy && !p.hitDone && Math.hypot(p.vx, p.vy, p.vz) > 4;
+        const start = throwing && [p.x, p.y, p.z];
         rested = stepProp(p, h, this.world.colliders, this.world.bounds);
+        if (throwing && !rested && this.hunters.animals.size) {
+          const spec = PROPS[p.type], end = [p.x, p.y, p.z];
+          const hit = this.traceHunter(start, end, Math.min(0.45, Math.max(...spec.half)));
+          if (hit && clearSegment(start, hit.point, this.world.colliders)) {
+            const attacker = this.players.get(p.thrownBy);
+            const power = spec.dmg * Math.min(1.3, Math.hypot(p.vx, p.vy, p.vz) / 17);
+            this.hunters.hit(hit.box.hunterId, power, attacker, hit.box.head);
+            this.launch(p, p.thrownBy, end, [-0.2 * p.vx, 1, -0.2 * p.vz], -0.3 * p.spin, false);
+          }
+        }
         const speed = p.contactSpeed;
         if (p.contact && speed > 6 && p.thrownBy) {
           const attacker = this.players.get(p.thrownBy);
@@ -756,6 +811,7 @@ export class Host {
         c.hull = v;
       }
       this.fuel.step(dt);
+      this.hunters.step(dt);
     }
     this.simulateCars(dt);
     if (this.phase === 'live') for (const rocket of this.rockets) {
@@ -777,7 +833,10 @@ export class Host {
     for (const p of this.players.values()) {
       s.push([p.id, r2(p.x), r2(p.y), r2(p.z), r2(p.yaw), r2(p.pitch), (p.cr ? 1 : 0) | (p.alive ? 2 : 0) | (p.g ? 4 : 0), p.w, r2(p.mv), p.hp, r2(p.reload || 0)]);
     }
-    this.emit({ type: 'snap', s, cars: this.carList(), v: [...this.players.values()].map(p => ({ id: p.id, ...this.vitals(p) })), grenades: this.grenadeList() });
+    const hunters = this.hunters.list();
+    this.hunterHistory.unshift({ list: hunters, time: now() });
+    if (this.hunterHistory.length > 3) this.hunterHistory.pop();
+    this.emit({ type: 'snap', s, hunters, cars: this.carList(), v: [...this.players.values()].map(p => ({ id: p.id, ...this.vitals(p) })), grenades: this.grenadeList() });
     // A new guest builds the full scene and compiles shaders before it can
     // reliably send movement. Explicit disconnects still remove it immediately.
     const t = now();
